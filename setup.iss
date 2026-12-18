@@ -3,9 +3,10 @@
 #define MyAppPublisher "少年如故"
 #define MyAppURL "https://github.com/Hxv1999/DailyNoteWPF"
 #define MyAppExeName "每日速记.exe"
+#define MyAppId "{{8F3B7A21-5C4E-4D9A-B6F2-1E7C0A9D5B34}"
 
 [Setup]
-AppId={{8F3B7A21-5C4E-4D9A-B6F2-1E7C0A9D5B34}
+AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -13,9 +14,10 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
 AppUpdatesURL={#MyAppURL}/releases
-; 安装到用户目录，保证settings.json与每日笔记可写（Program Files普通用户无写权限）
-DefaultDirName={localappdata}\{#MyAppName}
+; 默认安装到用户目录（Program Files 普通用户无写权限）；重装时优先用上次安装位置
+DefaultDirName={code:GetDefaultDir}
 DefaultGroupName={#MyAppName}
+UsePreviousAppDir=yes
 AllowNoIcons=yes
 OutputDir=installer
 OutputBaseFilename=每日速记_1.0.0_安装包
@@ -52,3 +54,17 @@ Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; Fla
 [UninstallDelete]
 Type: files; Name: "{app}\*.txt"
 Type: files; Name: "{app}\*.json"
+
+[Code]
+{ 重装/升级时读取上次安装位置作为默认目录；未安装过则回退到 LOCALAPPDATA }
+function GetDefaultDir(Param: String): String;
+var
+  S: String;
+begin
+  Result := ExpandConstant('{localappdata}\{#MyAppName}');
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#MyAppId}_is1', 'InstallLocation', S) then
+  begin
+    if (S <> '') and DirExists(S) then
+      Result := S;
+  end;
+end;
