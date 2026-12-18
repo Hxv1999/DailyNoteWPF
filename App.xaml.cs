@@ -1,0 +1,81 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+
+namespace DailyNote
+{
+    public partial class App : Application
+    {
+        private static Mutex singleInstanceMutex;
+        private const string MutexName = @"Local\DailyNoteWPF_SingleInstance_9F3C2A";
+        private const string WindowTitle = "每日速记";
+
+        protected override void OnStartup(StartupEventArgs e)
+        {
+            // ---- 单实例检测 ----
+            bool createdNew;
+            singleInstanceMutex = new Mutex(false, MutexName, out createdNew);
+            bool ownsMutex = false;
+            try { ownsMutex = singleInstanceMutex.WaitOne(0, false); } catch { }
+            if (!ownsMutex)
+            {
+                // 已有实例在运行：激活它的窗口后，直接退出本进程。
+                // 注意此处不能调用 Shutdown()（WPF 尚未初始化完成会崩溃）。
+                ActivateExistingWindow();
+                Environment.Exit(0);
+                return;
+            }
+
+            base.OnStartup(e);
+            var main = new MainWindow();
+            MainWindow = main;
+            main.Show();
+        }
+
+        protected override void OnExit(ExitEventArgs e)
+        {
+            if (singleInstanceMutex != null)
+            {
+                try { singleInstanceMutex.ReleaseMutex(); } catch { }
+                singleInstanceMutex.Dispose();
+                singleInstanceMutex = null;
+            }
+            base.OnExit(e);
+        }
+
+        private static void ActivateExistingWindow()
+        {
+            try
+            {
+                IntPtr hwnd = FindWindow(null, WindowTitle);
+                if (hwnd == IntPtr.Zero) return;
+                // 通知已有实例自己恢复显示（可能隐藏在托盘里）
+                PostMessage(hwnd, 0x0400 + 120, IntPtr.Zero, IntPtr.Zero);
+                if (IsIconic(hwnd)) ShowWindow(hwnd, 9); // SW_RESTORE
+                SetForegroundWindow(hwnd);
+                BringWindowToTop(hwnd);
+                ShowWindow(hwnd, 5); // SW_SHOW
+            }
+            catch { }
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        private static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+    }
+}

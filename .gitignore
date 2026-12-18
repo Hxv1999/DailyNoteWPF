@@ -1,0 +1,26 @@
+# 构建产物与二进制发布（安装包放在 GitHub Releases）
+bin/
+obj/
+publish*/
+installer/
+*.user
+*.suo
+.vs/
+
+# 测试脚本与临时目录
+*_test.py
+*_check.py
+*_verify.py
+verify_*.py
+visual_check*.py
+*_test_*.png
+test_*/
+tv_*/
+tt_*/
+visual_test/
+
+# 用户数据（笔记/配置/光标）
+*.txt
+!使用说明.txt
+settings.json
+.caret.json

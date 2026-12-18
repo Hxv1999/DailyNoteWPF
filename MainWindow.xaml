@@ -1,0 +1,68 @@
+<Window x:Class="DailyNote.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="每日速记" Height="600" Width="520" MinHeight="360" MinWidth="380"
+        WindowStyle="None"
+        ShowInTaskbar="True"
+        WindowStartupLocation="CenterScreen"
+        Background="Transparent" FontFamily="{StaticResource AppFont}"
+        Icon="app.ico"
+        FocusVisualStyle="{x:Null}">
+    <Grid>
+        <Border x:Name="rootBorder" CornerRadius="10" BorderThickness="1"
+                BorderBrush="{DynamicResource RootBorder}" Background="{DynamicResource RootBg}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="42"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <!-- 标题栏（整条可拖拽，走系统 caption） -->
+                <Border Grid.Row="0" x:Name="titleBar" Background="{DynamicResource BarBg}"
+                        CornerRadius="9,9,0,0">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                            <Image Source="app.ico" Width="15" Height="15" Margin="0,0,7,0"/>
+                            <TextBlock Text="每日速记" x:Name="titleText" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource BarText}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
+                                    VerticalAlignment="Center" Margin="0,0,6,0">
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.0"
+                                    FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
+                            <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="SettingBtn_Click"/>
+                            <Button x:Name="copyBtn" Style="{StaticResource CaptionBtn}" Content="复制" FontSize="11"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="CopyBtn_Click"/>
+                            <Button x:Name="clearBtn" Style="{StaticResource CaptionBtn}" Content="清空" FontSize="11"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="ClearBtn_Click"/>
+                            <Button x:Name="pinBtn" Style="{StaticResource CaptionBtn}" Content="置顶" FontSize="11"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="PinBtn_Click"/>
+                            <Button x:Name="minBtn" Style="{StaticResource CaptionBtn}" Content="—" FontSize="14"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="MinBtn_Click"/>
+                            <Button x:Name="closeBtn" Style="{StaticResource CaptionCloseBtn}" Content="✕" FontSize="13"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="CloseBtn_Click"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 笔记本编辑区 -->
+                <TextBox x:Name="noteBox" Grid.Row="1"
+                         AcceptsReturn="True" TextWrapping="Wrap"
+                         Background="Transparent" BorderThickness="0"
+                         Foreground="{DynamicResource NoteText}"
+                         CaretBrush="{DynamicResource NoteText}"
+                         FontSize="14" Padding="18,14,18,14"
+                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                         FocusVisualStyle="{x:Null}"
+                         PreviewKeyDown="NoteBox_PreviewKeyDown"
+                         TextChanged="NoteBox_TextChanged"/>
+            </Grid>
+        </Border>
+        <!-- 提示条 -->
+        <TextBlock x:Name="toast" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                   Margin="0,0,0,10" FontSize="11" Foreground="{DynamicResource AccentText}" Opacity="0"/>
+    </Grid>
+</Window>

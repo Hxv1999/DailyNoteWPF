@@ -1,0 +1,54 @@
+﻿#define MyAppName "每日速记"
+#define MyAppVersion "1.0.0"
+#define MyAppPublisher "少年如故"
+#define MyAppURL "https://github.com/Hxv1999/DailyNoteWPF"
+#define MyAppExeName "每日速记.exe"
+
+[Setup]
+AppId={{8F3B7A21-5C4E-4D9A-B6F2-1E7C0A9D5B34}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+; 安装到用户目录，保证settings.json与每日笔记可写（Program Files普通用户无写权限）
+DefaultDirName={localappdata}\{#MyAppName}
+DefaultGroupName={#MyAppName}
+AllowNoIcons=yes
+OutputDir=installer
+OutputBaseFilename=每日速记_1.0.0_安装包
+SetupIconFile=app.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+Compression=lzma2/max
+SolidCompression=yes
+WizardStyle=modern
+PrivilegesRequired=lowest
+DisableProgramGroupPage=yes
+CloseApplications=yes
+CloseApplicationsFilter={#MyAppExeName}
+
+[Languages]
+Name: "chinese"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务:"; Flags: unchecked
+Name: "quicklaunch"; Description: "创建「开始」菜单快捷方式"; GroupDescription: "附加任务:"
+
+[Files]
+Source: "publish_v100\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "ui.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: quicklaunch
+Name: "{userdesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\使用说明"; Filename: "{app}\使用说明.txt"; Tasks: quicklaunch
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[UninstallDelete]
+Type: files; Name: "{app}\*.txt"
+Type: files; Name: "{app}\*.json"

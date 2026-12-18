@@ -1,0 +1,161 @@
+// 统一主题引擎：主窗口 / 设置窗口 / 确认窗口共用同一套动态资源
+// 两种外观（类纸 / 亚克力）× 三种配色（深色 / 浅色 / 跟随系统）
+using System;
+using System.Collections.Generic;
+using System.Windows;
+using System.Windows.Media;
+
+namespace DailyNote
+{
+    public static class Theme
+    {
+        public const string Light = "light";
+        public const string Dark = "dark";
+        public const string System = "system";
+
+        /// <summary>深色纸张配色，键与 Store.PaperColors 一一对应。
+        /// 每项：底色 / 标题栏色 / 标题栏hover / 边框色 / 正文文字色 / 提示文字色</summary>
+        private static readonly Dictionary<string, string[]> DarkPaperColors = new Dictionary<string, string[]>
+        {
+            { "经典米黄", new[]{ "#1E201C", "#3B4A3B", "#4C5D4C", "#4B4938", "#E8E5DA", "#A9BFA9" } },
+            { "奶油白",   new[]{ "#201E19", "#4B4128", "#5D5134", "#4B4532", "#EDE7D9", "#C8AC6E" } },
+            { "米杏色",   new[]{ "#221C18", "#503A2A", "#624936", "#503E30", "#EDE3D9", "#D19A72" } },
+            { "樱花粉",   new[]{ "#221B1D", "#50353B", "#62454C", "#50373B", "#EEDFE2", "#D394A2" } },
+            { "薄荷绿",   new[]{ "#18231E", "#2F4D40", "#3D6050", "#314539", "#DEEBE3", "#91C4AA" } },
+            { "雾霾蓝",   new[]{ "#1A2028", "#34475C", "#425971", "#354550", "#DEE8F2", "#94B5D8" } },
+            { "薰衣草",   new[]{ "#1E1B26", "#423B59", "#524B6B", "#413B53", "#E6E1F1", "#AC9FCA" } },
+            { "浅灰纸",   new[]{ "#1E2021", "#3A3E40", "#4A4E50", "#3C4042", "#E2E5E6", "#9AA4A8" } },
+        };
+
+        /// <summary>把配色模式解析为实际深浅：跟随系统时读取系统应用主题。</summary>
+        public static bool IsDark(Store.Settings s)
+        {
+            string mode = s == null ? null : s.color_mode;
+            if (string.IsNullOrEmpty(mode)) mode = Light;
+            if (mode == System) return Ui.SystemUsesDarkMode;
+            return mode == Dark;
+        }
+
+        public static string ModeText(Store.Settings s)
+        {
+            string mode = s == null ? null : s.color_mode;
+            if (mode == Dark) return "深色";
+            if (mode == System) return "跟随系统";
+            return "浅色";
+        }
+
+        /// <summary>透明度百分比 -> 画刷 alpha。0=完全不透明，100=几乎全透。
+        /// 深色模式保留更高的最低 alpha，保证在浅色壁纸上仍然是深色外观。</summary>
+        public static byte TransparencyToAlpha(int transparency, bool dark = false)
+        {
+            double t = Math.Max(0, Math.Min(100, transparency)) / 100.0;
+            return (byte)Math.Round(255 - t * (dark ? 205 : 247));
+        }
+
+        private static Color C(string hex) { return (Color)ColorConverter.ConvertFromString(hex); }
+        private static SolidColorBrush B(string hex) { return new SolidColorBrush(C(hex)); }
+        private static SolidColorBrush B(byte a, string hex)
+        {
+            Color c = C(hex); c.A = a; return new SolidColorBrush(c);
+        }
+        private static void Set(string key, Brush brush) { Application.Current.Resources[key] = brush; }
+
+        /// <summary>按配置刷新全局动态资源，并对指定窗口套用原生材质。</summary>
+        public static void Apply(Store.Settings s, Window w)
+        {
+            if (s == null) return;
+            bool dark = IsDark(s);
+            bool acrylic = s.theme == "acrylic";
+
+            // ---------- 两种外观的基础配色 ----------
+            string[] paper = null;
+            if (!acrylic)
+            {
+                var dict = dark ? DarkPaperColors : Store.PaperColors;
+                string name = dict.ContainsKey(s.paper_color) ? s.paper_color : "经典米黄";
+                paper = dict[name];
+            }
+
+            byte rootA = acrylic ? TransparencyToAlpha(s.transparency, dark) : (byte)255;
+            byte barA = (byte)Math.Min(255, rootA + (rootA < 200 ? 24 : 0));
+            Color rootColor = acrylic
+                ? Color.FromArgb(rootA, dark ? (byte)0x20 : (byte)0xF9, dark ? (byte)0x23 : (byte)0xFB, dark ? (byte)0x2A : (byte)0xFF)
+                : C(paper[0]);
+            Color barColor = acrylic
+                ? Color.FromArgb(barA, dark ? (byte)0x2B : (byte)0xE8, dark ? (byte)0x2F : (byte)0xF0, dark ? (byte)0x38 : (byte)0xFB)
+                : C(paper[1]);
+
+            Set("RootBg", new SolidColorBrush(rootColor));
+            Set("BarBg", new SolidColorBrush(barColor));
+            Set("RootBorder", acrylic
+                ? B(dark ? (byte)0x55 : (byte)0x99, dark ? "#5A6472" : "#FFFFFF")
+                : new SolidColorBrush(C(paper[3])));
+            Set("BarText", B(dark ? "#E8EDF4" : acrylic ? "#1F2D3D" : "#FFFFFF"));
+            Set("BarHint", B(dark ? "#A9B6C6" : acrylic ? "#4A5A6D" : "#E8EEF5"));
+            Set("BarBtnHover", B(dark ? (byte)0x33 : (byte)0x66,
+                dark ? "#FFFFFF" : acrylic ? "#FFFFFF" : paper[2]));
+            Set("NoteText", B(acrylic
+                ? (dark ? "#E6ECF4" : "#16202C")
+                : paper[4]));
+
+            // ---------- 设置窗口 / 确认窗口通用资源 ----------
+            Set("CardBg", new SolidColorBrush(Color.FromArgb(dark ? (byte)0x1C : (byte)0xC0, 0xFF, 0xFF, 0xFF)));
+            Set("CardBorder", B(dark ? "#3E4754" : "#E1E7EF"));
+            Set("TextPrimary", B(dark ? "#E8EDF4" : "#1F2D3D"));
+            Set("TextSecondary", B(dark ? "#BBC6D4" : "#5B6B7C"));
+            Set("TextMuted", B(dark ? "#93A0B0" : "#94A0AE"));
+            Set("TextFaint", B(dark ? "#778392" : "#A0AAB6"));
+            Set("SoftBg", B(dark ? "#343C47" : "#F0F3F7"));
+            Set("SoftBorder", B(dark ? "#47505E" : "#DCE2EA"));
+            Set("SoftHover", B(dark ? "#3F4A58" : "#E4ECF7"));
+            Set("NavBg", B(dark ? "#242A33" : "#EDF2F8"));
+            Set("NavBorder", B(dark ? "#38414D" : "#DCE4EE"));
+            Set("NavHover", B(dark ? "#37424F" : "#E4ECF7"));
+            Set("NavSelBg", B(dark ? "#33465F" : "#DCE8F7"));
+            Set("Accent", B(dark ? "#74A7E2" : "#3F6EA8"));
+            Set("AccentHover", B(dark ? "#5E91CF" : "#335F92"));
+            Set("AccentText", B(dark ? "#8FBBEE" : "#2B5D99"));
+            Set("AccentSoftBg", B(dark ? "#2F4156" : "#EEF4FB"));
+            Set("Track", B(dark ? "#3D4652" : "#E3E9F1"));
+            Set("ThumbStroke", B(dark ? "#74A7E2" : "#3F6EA8"));
+            Set("ThumbFill", B(dark ? "#74A7E2" : "#3F6EA8"));
+            Set("TagBg", B(dark ? "#2F4156" : "#E8EFF9"));
+            Set("WarnBg", B(dark ? "#3A3324" : "#FFF8E8"));
+            Set("WarnBorder", B(dark ? "#5E5030" : "#F0DCA8"));
+            Set("WarnText", B(dark ? "#D9BA6D" : "#9A7434"));
+            Set("Divider", B(dark ? "#3D4652" : "#E6EBF1"));
+            Set("ListBg", B(dark ? "#262C35" : "#F7F9FC"));
+            Set("PreviewBg", B(dark ? "#262C35" : "#F7F9FC"));
+            Set("BadgeBg", B(dark ? "#2E4636" : "#E8F2E8"));
+            Set("BadgeText", B(dark ? "#92C6A0" : "#4F7A4F"));
+            Set("SwitchOn", B(dark ? "#74A7E2" : "#3F6EA8"));
+            Set("SwitchOff", B(dark ? "#4C5664" : "#C8D0DA"));
+            Set("Danger", B(dark ? "#E27A6A" : "#C0392B"));
+
+            // 亚克力模式下，设置窗口的卡片/导航栏/底栏等"面板"也必须跟着透明度一起变透，
+            // 否则会出现「背景能看见壁纸、卡片却是一块块实色」的割裂感。
+            // 只缩放面板与边框，文字色保持不透明以保证可读性。
+            if (acrylic)
+            {
+                double veil = (100 - Math.Max(0, Math.Min(100, s.transparency))) / 100.0;
+                double factor = Math.Max(0.08, veil);
+                string[] surfaces = {
+                    "CardBg", "CardBorder", "SoftBg", "SoftBorder", "SoftHover",
+                    "NavBg", "NavBorder", "NavHover", "NavSelBg", "AccentSoftBg",
+                    "Track", "TagBg", "WarnBg", "WarnBorder", "Divider",
+                    "ListBg", "PreviewBg", "BadgeBg", "SwitchOff", "RootBorder"
+                };
+                foreach (string key in surfaces)
+                {
+                    var sb = Application.Current.Resources[key] as SolidColorBrush;
+                    if (sb == null) continue;
+                    Color c = sb.Color;
+                    c.A = (byte)Math.Max(0, Math.Round(c.A * factor));
+                    Application.Current.Resources[key] = new SolidColorBrush(c);
+                }
+            }
+
+            if (w != null) Ui.ApplyMaterial(w, acrylic, dark);
+        }
+    }
+}
