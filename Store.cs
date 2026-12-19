@@ -1,6 +1,7 @@
 // 配置与数据持久化：settings.json + 数据文件夹/日期.txt + .caret.json
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -68,6 +69,28 @@ namespace DailyNote
         public static string FilePathFor(Settings s, DateTime date)
         {
             return Path.Combine(GetDataFolder(s), FileNameFor(date));
+        }
+
+        /// <summary>列出所有「有内容」的日期文件（倒序，最近的在前）。空文件不算记录，不出现在切换列表里。</summary>
+        public static List<DateTime> ListRecordedDates(Settings s)
+        {
+            var result = new List<DateTime>();
+            try
+            {
+                string dir = GetDataFolder(s);
+                foreach (string path in Directory.EnumerateFiles(dir, "????-??-??.txt"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    DateTime d;
+                    if (!DateTime.TryParseExact(name, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                            DateTimeStyles.None, out d)) continue;
+                    if (string.IsNullOrWhiteSpace(LoadText(path))) continue;
+                    result.Add(d);
+                }
+            }
+            catch { }
+            result.Sort((a, b) => b.CompareTo(a));
+            return result;
         }
 
         /// <summary>首次使用时把旧版 data.txt 的内容迁移到当天文件。</summary>

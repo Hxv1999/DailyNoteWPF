@@ -21,6 +21,8 @@ namespace DailyNote
         private string lastText = "";
         private string currentFile;
         private string currentKey;
+        private DateTime currentDate;
+        private DateTime lastSystemDay = DateTime.Today;
         private System.Windows.Forms.NotifyIcon trayIcon;
 
         // 单实例激活消息（第二实例发来后由主窗口恢复显示，包括从托盘恢复）
@@ -46,7 +48,12 @@ namespace DailyNote
             dayTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
             dayTimer.Tick += (s, e) =>
             {
-                if (Store.FileNameFor(DateTime.Today) != currentKey) OpenToday(true);
+                // 跨天时只在「正跟着今天看」的情况下自动切到新的一天；
+                // 若用户正在翻历史日期，保持不动，不被强行切走。
+                if (DateTime.Today == lastSystemDay) return;
+                DateTime previous = lastSystemDay;
+                lastSystemDay = DateTime.Today;
+                if (currentDate == previous) OpenToday(true);
             };
             dayTimer.Start();
 
@@ -56,15 +63,21 @@ namespace DailyNote
             ApplyTheme();
         }
 
-        // ---------- 每日文件 ----------
+        // ---------- 每日文件 / 日期切换 ----------
         private void OpenToday(bool notify)
+        {
+            OpenDate(DateTime.Today, notify);
+        }
+
+        /// <summary>打开指定日期的笔记；内容与光标都按各自的日期文件独立保存。</summary>
+        private void OpenDate(DateTime date, bool notify)
         {
             SaveCurrent();
 
-            DateTime today = DateTime.Today;
-            currentKey = Store.FileNameFor(today);
-            currentFile = Store.FilePathFor(cfg, today);
-            Store.EnsureTodayFile(cfg, currentFile);
+            currentDate = date.Date;
+            currentKey = Store.FileNameFor(currentDate);
+            currentFile = Store.FilePathFor(cfg, currentDate);
+            if (currentDate == DateTime.Today) Store.EnsureTodayFile(cfg, currentFile);
 
             loadingFile = true;
             noteBox.Text = Store.LoadText(currentFile);
@@ -75,7 +88,23 @@ namespace DailyNote
             lastText = noteBox.Text;
             saveTimer.Stop();
 
-            if (notify) ShowToast("已切换到 " + today.ToString("yyyy-MM-dd"));
+            if (dateBtn != null)
+            {
+                dateBtn.Content = currentDate.ToString("MM-dd") + " ▾";
+                dateBtn.ToolTip = "当前显示 " + currentDate.ToString("yyyy-MM-dd") + "，点击切换日期";
+            }
+            if (notify) ShowToast("已切换到 " + currentDate.ToString("yyyy-MM-dd"));
+        }
+
+        private void DateBtn_Click(object sender, RoutedEventArgs e)
+        {
+            SaveCurrent();
+            var dlg = new DateSwitchWindow(cfg, Store.ListRecordedDates(cfg), currentDate)
+            {
+                Owner = this
+            };
+            if (dlg.ShowDialog() == true && dlg.SelectedDate.HasValue)
+                OpenDate(dlg.SelectedDate.Value, true);
         }
 
         private void SaveCurrent()
@@ -199,9 +228,19 @@ namespace DailyNote
             return IntPtr.Zero;
         }
 
-        // ---------- 回车自动编号 ----------
+        // ---------- 编辑区按键 ----------
         private void NoteBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // 上下方向键：按「逻辑行」（换行符分隔）跳到上一行 / 下一行，尽量保持列位置。
+            // TextBox 默认按视觉行移动，自动换行时一条记录会被拆成多行，跳行不符合直觉。
+            if (e.Key == Key.Up || e.Key == Key.Down)
+            {
+                // 带 Shift/Ctrl/Alt 时保留系统默认行为（选择、段落导航等）
+                if (Keyboard.Modifiers == ModifierKeys.None && MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1))
+                    e.Handled = true;
+                return;
+            }
+
             if (e.Key != Key.Return || Keyboard.Modifiers == ModifierKeys.Shift) return;
 
             string newText;
@@ -212,6 +251,38 @@ namespace DailyNote
             noteBox.CaretIndex = newCaret;
             noteBox.ScrollToLine(noteBox.GetLineIndexFromCharacterIndex(noteBox.CaretIndex));
             e.Handled = true;
+        }
+
+        /// <summary>把光标移到上/下一条逻辑行（以 \n 分隔），列位置尽量不变；到边界时返回 false 走默认行为。</summary>
+        private bool MoveCaretLogicalLine(int direction)
+        {
+            string text = noteBox.Text;
+            int caret = noteBox.CaretIndex;
+
+            int lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
+            int column = caret - lineStart;
+
+            int target;
+            if (direction < 0)
+            {
+                if (lineStart == 0) return false;                 // 已在第一行
+                int prevEnd = lineStart - 1;                      // 上一行的换行符位置
+                int prevStart = prevEnd > 0 ? text.LastIndexOf('\n', prevEnd - 1) + 1 : 0;
+                target = Math.Min(prevStart + column, prevEnd);
+            }
+            else
+            {
+                int nextBreak = text.IndexOf('\n', caret);
+                if (nextBreak < 0) return false;                  // 已在最后一行
+                int nextStart = nextBreak + 1;
+                int nextEnd = text.IndexOf('\n', nextStart);
+                if (nextEnd < 0) nextEnd = text.Length;
+                target = Math.Min(nextStart + column, nextEnd);
+            }
+
+            noteBox.CaretIndex = target;
+            noteBox.ScrollToLine(noteBox.GetLineIndexFromCharacterIndex(target));
+            return true;
         }
 
         private void NoteBox_TextChanged(object sender, TextChangedEventArgs e)

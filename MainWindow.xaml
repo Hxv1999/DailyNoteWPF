@@ -26,10 +26,14 @@
                             <Image Source="app.ico" Width="15" Height="15" Margin="0,0,7,0"/>
                             <TextBlock Text="每日速记" x:Name="titleText" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{DynamicResource BarText}" VerticalAlignment="Center"/>
+                            <Button x:Name="dateBtn" Style="{StaticResource CaptionBtn}" Content="切换日期"
+                                    FontSize="10" Padding="6,2" Margin="8,0,0,0"
+                                    ToolTip="切换日期（仅列出有记录的日期）"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="DateBtn_Click"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                                     VerticalAlignment="Center" Margin="0,0,6,0">
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.0"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.1"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"

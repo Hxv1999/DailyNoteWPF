@@ -358,7 +358,9 @@ namespace DailyNote
         // ---------- Word 式全文重排：每种规则各自独立连续 ----------
         /// <summary>
         /// 扫描全文，每行按命中的规则重排。每种模板各自维护计数（互不干扰）；
-        /// 空行与普通文字行都不打断计数，便于「续写」——隔开一段文字后手写的 2. 仍延续为 2.，回车变 3.。
+        /// 空行与普通文字行都不打断计数，便于「续写」——隔开一段文字后手写的 2. 仍延续为 2.，回车变 3.；
+        /// 但在与上一条编号行不相邻（中间隔了空行或文字）时，手写起始编号（默认 1.）表示另起一段重新编号，
+        /// 该行保持 1.，其后回车顺延为 2. 3.，不再被上面的序列改写成 3.。
         /// </summary>
         public static string RenumberAll(string text, List<NumberRule> rules)
         {
@@ -367,6 +369,8 @@ namespace DailyNote
             string[] lines = text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
 
             var counters = new Dictionary<string, int>(); // 模板 -> 当前序号（0 起）
+            // 因空行/文字行而与本规则上一条编号行断开的模板；只影响「另起一段」判定，不重置计数
+            var interrupted = new HashSet<string>();
             var sb = new StringBuilder();
 
             for (int i = 0; i < lines.Length; i++)
@@ -374,15 +378,31 @@ namespace DailyNote
                 string line = lines[i];
                 if (i > 0) sb.Append('\n');
 
-                if (string.IsNullOrWhiteSpace(line)) { sb.Append(line); continue; }
+                if (string.IsNullOrWhiteSpace(line))
+                {
+                    // 空行隔断「相邻」关系，但不重置计数（保留跨段落续写能力）
+                    foreach (var r in rules) interrupted.Add(r.template);
+                    sb.Append(line);
+                    continue;
+                }
 
                 LineMatch m;
                 if (TryMatchLine(line, rules, out m))
                 {
                     string key = m.Rule.template;
-                    int order = counters.ContainsKey(key) ? counters[key] + 1 : 0;
+                    bool isMulti = m.Parts.Length >= 2;
+                    // 多级规则重排时 parent 固定为 start、child 从 1 起，故起始值看 child
+                    int startValue = isMulti ? 1 : m.Rule.start;
+                    int value = isMulti ? m.Parts[1] : m.Parts[0];
+                    bool followsNumber = counters.ContainsKey(key) && !interrupted.Contains(key);
+
+                    // 与上一编号行隔了空行或文字，且手写的是起始编号 -> 另起一段，从起始值重新计数
+                    int order = (!followsNumber && value == startValue)
+                        ? 0
+                        : (counters.ContainsKey(key) ? counters[key] + 1 : 0);
                     counters[key] = order;
-                    string body = m.Parts.Length >= 2
+                    interrupted.Remove(key);
+                    string body = isMulti
                         ? RenderMulti(m.Rule, m.Rule.start, order + 1)
                         : Render(m.Rule, m.Rule.start + order);
                     string content = line.Substring(m.NumberEnd + m.Gap.Length);
@@ -394,6 +414,7 @@ namespace DailyNote
                 else
                 {
                     // 普通文字行不打断编号：保留各规则的计数，实现跨段落「续写」
+                    foreach (var r in rules) interrupted.Add(r.template);
                     sb.Append(line);
                 }
             }

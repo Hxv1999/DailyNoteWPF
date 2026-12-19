@@ -441,7 +441,7 @@
                             <!-- 编号规则 -->
                             <StackPanel x:Name="pageNumber" Visibility="Collapsed">
                                 <TextBlock Text="编号规则" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <TextBlock Text="已启用的规则同时生效，写哪种格式就自动延续哪种编号；可单独停用规则；回车自动编号，删除后自动递减；普通文字行不打断续写"
+                                <TextBlock Text="已启用的规则同时生效，写哪种格式就自动延续哪种编号；可单独停用规则；回车自动编号，删除后自动递减；普通文字行不打断续写，隔行手写起始编号则另起一段"
                                            FontSize="11" Foreground="{DynamicResource TextMuted}" Margin="0,3,0,14" TextWrapping="Wrap"/>
 
                                 <Grid Margin="0,0,0,14">
@@ -565,12 +565,33 @@
                                            RenderOptions.BitmapScalingMode="HighQuality"/>
                                     <StackPanel VerticalAlignment="Center">
                                         <TextBlock Text="每日速记" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                        <TextBlock x:Name="aboutVersion" Text="版本 1.0.0" FontSize="11"
+                                        <TextBlock x:Name="aboutVersion" Text="版本 1.0.1" FontSize="11"
                                                    Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
                                 <TextBlock Text="一款轻量的每日速记便签，支持 Win11 原生亚克力、类纸配色、自动编号与按日归档。"
-                                           FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,14,0,16" TextWrapping="Wrap"/>
+                                           FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,14,0,14" TextWrapping="Wrap"/>
+
+                                <!-- 当前版本说明（随版本更新手动维护；下方更新日志来自 GitHub Releases） -->
+                                <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
+                                        CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock Text="v1.0.1 本次更新" FontSize="12" FontWeight="Bold"
+                                                   Foreground="{DynamicResource AccentText}"/>
+                                        <TextBlock Text="· 编号：隔行后手写起始编号（如 1.）改为另起一段重新计数，不再被改成 3."
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 日期切换改为月历视图：仅有记录的日期高亮可点，支持翻月与「回到今日」"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 编辑区按 ↑ / ↓ 按逻辑行跳转；自动换行的长行算作一条"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 滚动条改为细圆角样式，与整体材质风格统一"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
 
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
