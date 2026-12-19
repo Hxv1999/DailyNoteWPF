@@ -31,6 +31,11 @@ namespace DailyNote
         public MainWindow()
         {
             InitializeComponent();
+            // 跟踪输入法的拼音/候选词合成状态：合成期间绝不干预按键、也不改写文本，
+            // 否则会破坏 IME 内部状态，触发原生层访问冲突（0xc0000005）闪退。
+            TextCompositionManager.AddTextInputStartHandler(noteBox, NoteBox_ImeStart);
+            TextCompositionManager.AddTextInputUpdateHandler(noteBox, NoteBox_ImeUpdate);
+            TextCompositionManager.AddTextInputHandler(noteBox, NoteBox_ImeEnd);
             cfg = Store.Load();
             ShowInTaskbar = true;
             InitTray();
@@ -229,12 +234,24 @@ namespace DailyNote
         }
 
         // ---------- 编辑区按键 ----------
+        // 输入法合成状态：拼音输入 / 候选词选择期间为 true。
+        private bool imeComposing;
+        private void NoteBox_ImeStart(object sender, TextCompositionEventArgs e) { imeComposing = true; }
+        private void NoteBox_ImeUpdate(object sender, TextCompositionEventArgs e) { imeComposing = true; }
+        private void NoteBox_ImeEnd(object sender, TextCompositionEventArgs e) { imeComposing = false; }
+
         private void NoteBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // IME 正在处理的按键（如拼音、确认候选词）一律放行，绝不拦截或改写文本，
+            // 否则会破坏 IME 内部状态导致原生层访问冲突闪退。
+            if (e.Key == Key.ImeProcessed) return;
+
             // 上下方向键：按「逻辑行」（换行符分隔）跳到上一行 / 下一行，尽量保持列位置。
             // TextBox 默认按视觉行移动，自动换行时一条记录会被拆成多行，跳行不符合直觉。
             if (e.Key == Key.Up || e.Key == Key.Down)
             {
+                // 合成期间 ↑/↓ 是输入法在选候选词，放行交还给输入法，绝不拦截（否则会闪退）。
+                if (imeComposing || e.Handled) return;
                 // 带 Shift/Ctrl/Alt 时保留系统默认行为（选择、段落导航等）
                 if (Keyboard.Modifiers == ModifierKeys.None && MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1))
                     e.Handled = true;
@@ -290,6 +307,14 @@ namespace DailyNote
             if (loadingFile) return;
 
             string now = noteBox.Text;
+            // 输入法合成期间绝不改写 Text/Caret：拼音候选阶段改写文本会破坏 IME 状态导致原生崩溃。
+            if (imeComposing)
+            {
+                lastText = now;
+                saveTimer.Stop();
+                saveTimer.Start();
+                return;
+            }
             // 删除操作后做一次全文连续重排（Word 行为）；打字时不触发以免干扰输入。
             if (!suppressSync && now.Length < lastText.Length)
             {

@@ -28,9 +28,30 @@ namespace DailyNote
             }
 
             base.OnStartup(e);
+
+            // 崩溃日志兜底：未捕获异常写入数据目录的 crash.log，便于定位闪退原因。
+            DispatcherUnhandledException += (s, ex) =>
+            {
+                try { LogCrash(ex.Exception.ToString()); } catch { }
+                ex.Handled = false;
+            };
+            AppDomain.CurrentDomain.UnhandledException += (s, ex) =>
+            {
+                try { LogCrash(ex.ExceptionObject == null ? "unknown" : ex.ExceptionObject.ToString()); } catch { }
+            };
+
             var main = new MainWindow();
             MainWindow = main;
             main.Show();
+        }
+
+        private static void LogCrash(string detail)
+        {
+            string dir = Store.GetDataFolder(Store.Load());
+            string path = System.IO.Path.Combine(dir, "crash.log");
+            string text = "===== " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " =====\n"
+                          + detail + "\n\n";
+            System.IO.File.AppendAllText(path, text, new System.Text.UTF8Encoding(false));
         }
 
         protected override void OnExit(ExitEventArgs e)

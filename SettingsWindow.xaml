@@ -590,6 +590,15 @@
                                         <TextBlock Text="· 滚动条改为细圆角样式，与整体材质风格统一"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 修复中文输入法选字时按 ↑/↓ 导致的闪退；回车续写更稳定"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 自动编号未输入内容时再次回车，编号自动去掉并变空行（Word 式退出列表）"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 修复中文上屏后回车多出一个空行的问题"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
 

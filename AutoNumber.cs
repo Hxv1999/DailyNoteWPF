@@ -331,6 +331,26 @@ namespace DailyNote
             LineMatch m;
             if (!TryMatchLine(before, rules, out m)) return false;
 
+            string tailAll = fullText.Substring(caret);
+            int nl = tailAll.IndexOf('\n');
+            string afterCaretInLine = nl >= 0 ? tailAll.Substring(0, nl) : tailAll;
+
+            // Word 式：当前行只有编号、还没有任何内容时再回车 -> 去掉编号变成空行（退出列表）。
+            // 条件：光标前除编号+间隔外无内容，且光标后到行尾也无内容。
+            // 这样「1.内容」回车生成「2.」后，不输入直接再回车，「2.」会被清掉而不是变成「3.」。
+            string contentAfterNumber = before.Substring(m.NumberEnd + m.Gap.Length);
+            if (string.IsNullOrWhiteSpace(contentAfterNumber) && string.IsNullOrWhiteSpace(afterCaretInLine))
+            {
+                var empty = new StringBuilder();
+                empty.Append(fullText, 0, lineStart);  // 本行之前的内容（含换行）
+                empty.Append(m.Indent);                 // 保留原缩进
+                empty.Append('\n');                     // 编号行变为空行
+                if (nl >= 0) empty.Append(tailAll.Substring(nl + 1));
+                newText = RenumberAll(empty.ToString(), rules);
+                newCaret = Math.Min(lineStart + m.Indent.Length, newText.Length);
+                return true;
+            }
+
             string body;
             if (m.Parts.Length >= 2)
                 body = RenderMulti(m.Rule, m.Parts[0], m.Parts[1] + 1);
@@ -338,16 +358,22 @@ namespace DailyNote
                 body = Render(m.Rule, m.Parts[0] + 1);
             string prefix = m.Indent + body + (m.Gap.Length > 0 ? m.Gap : " ");
 
-            string tailAll = fullText.Substring(caret);
-            int nl = tailAll.IndexOf('\n');
-            string afterCaretInLine = nl >= 0 ? tailAll.Substring(0, nl) : tailAll;
-
             var sb = new StringBuilder();
             sb.Append(fullText, 0, caret);
             sb.Append('\n');
             sb.Append(prefix);
             sb.Append(afterCaretInLine);
-            if (nl >= 0) { sb.Append('\n'); sb.Append(tailAll.Substring(nl + 1)); }
+
+            // 中文输入法上屏常会在行尾留下一个换行；此时光标后就紧跟 \n。
+            // 插入编号用的 \n 已经起到换行作用，若再追加光标后的 \n 就会多出一个空行
+            // （表现为「编号行 + 光标又掉一行」）。仅当换行后没有其它内容时复用它。
+            string restAfterNewline = nl >= 0 ? tailAll.Substring(nl + 1) : "";
+            bool swallowTrailingBlank = (nl == 0) && restAfterNewline.Length == 0;
+            if (nl >= 0 && !swallowTrailingBlank)
+            {
+                sb.Append('\n');
+                sb.Append(restAfterNewline);
+            }
 
             newCaret = caret + 1 + prefix.Length;
             newText = RenumberAll(sb.ToString(), rules);
