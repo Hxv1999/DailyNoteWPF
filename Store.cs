@@ -13,7 +13,7 @@ namespace DailyNote
         // 每项：纸张底色 / 标题栏色 / 标题栏hover / 边框色 / 正文文字色 / 提示文字色
         public static readonly Dictionary<string, string[]> PaperColors = new Dictionary<string, string[]>
         {
-            { "经典米黄", new[]{ "#fffdf5", "#6b8e6b", "#7ea07e", "#c9b98a", "#2b2b2b", "#4f704f" } },
+            { "经典", new[]{ "#fffdf5", "#6b8e6b", "#7ea07e", "#c9b98a", "#2b2b2b", "#4f704f" } },
             { "奶油白",   new[]{ "#fffcf2", "#c2a15a", "#d4b56e", "#e2d4ac", "#3a3222", "#8a6d2f" } },
             { "米杏色",   new[]{ "#fdf6ec", "#c98f6a", "#dba07c", "#e6c9ad", "#3d3025", "#9c6238" } },
             { "樱花粉",   new[]{ "#fff5f5", "#c98898", "#dc9aa9", "#edc8cf", "#3d2a2f", "#a35a6c" } },
@@ -26,7 +26,7 @@ namespace DailyNote
         public class Settings
         {
             public string theme { get; set; } = "acrylic";          // paper / acrylic
-            public string paper_color { get; set; } = "经典米黄";
+            public string paper_color { get; set; } = "经典";
             public int transparency { get; set; } = 95;              // 亚克力透明度百分比 0~100，越大越透
             public string color_mode { get; set; } = Theme.Light;    // light / dark / system
             public bool minimize_to_tray { get; set; } = true;      // 最小化时缩到右下角系统托盘
@@ -121,8 +121,12 @@ namespace DailyNote
                     var r = doc.RootElement;
                     if (r.TryGetProperty("theme", out var t) && (t.GetString() == "paper" || t.GetString() == "acrylic"))
                         s.theme = t.GetString();
-                    if (r.TryGetProperty("paper_color", out var c) && PaperColors.ContainsKey(c.GetString()))
-                        s.paper_color = c.GetString();
+                    if (r.TryGetProperty("paper_color", out var c) && c.ValueKind == JsonValueKind.String)
+                    {
+                        string pc = c.GetString();
+                        if (pc == "经典米黄") pc = "经典";   // 兼容旧配置中的旧名称
+                        if (PaperColors.ContainsKey(pc)) s.paper_color = pc;
+                    }
                     if (r.TryGetProperty("transparency", out var a))
                         s.transparency = Math.Max(0, Math.Min(100, a.GetInt32()));
                     if (r.TryGetProperty("color_mode", out var cm) && cm.ValueKind == JsonValueKind.String)

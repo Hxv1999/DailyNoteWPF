@@ -33,7 +33,7 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                                     VerticalAlignment="Center" Margin="0,0,6,0">
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.1"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.2"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -44,9 +44,11 @@
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="ClearBtn_Click"/>
                             <Button x:Name="pinBtn" Style="{StaticResource CaptionBtn}" Content="置顶" FontSize="11"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="PinBtn_Click"/>
-                            <Button x:Name="minBtn" Style="{StaticResource CaptionBtn}" Content="—" FontSize="14"
+                            <Button x:Name="minBtn" Style="{StaticResource CaptionBtn}" Content="—" FontSize="13"
+                                    Width="30" Height="26" Padding="0" Margin="1,0"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="MinBtn_Click"/>
                             <Button x:Name="closeBtn" Style="{StaticResource CaptionCloseBtn}" Content="✕" FontSize="13"
+                                    Width="30" Height="26" Padding="0" Margin="1,0"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="CloseBtn_Click"/>
                         </StackPanel>
                     </Grid>

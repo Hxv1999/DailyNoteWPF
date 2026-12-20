@@ -98,6 +98,22 @@ namespace DailyNote
             return DefaultPage + "/download/" + tag + "/DailyNoteWPF-" + tag + "-setup.exe";
         }
 
+        /// <summary>清洗 GitHub Release 正文用于界面显示：去掉 Markdown 粗体星号，
+        /// 并移除「下载下方…安装即可」这类在界面上无对应入口的提示（下载已改为每条日志的独立链接）。</summary>
+        private static string CleanBody(string body)
+        {
+            if (string.IsNullOrEmpty(body)) return body;
+            string s = body.Replace("**", "");
+            var kept = new List<string>();
+            foreach (string line in s.Split('\n'))
+            {
+                string t = line.Trim();
+                if (t.StartsWith("下载下方") && t.Contains("安装即可")) continue;
+                kept.Add(line);
+            }
+            return string.Join("\n", kept).TrimEnd();
+        }
+
         private static List<ReleaseItem> Parse(string json)
         {
             var list = new List<ReleaseItem>();
@@ -114,7 +130,7 @@ namespace DailyNote
                 if (el.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String)
                     item.Name = n.GetString() ?? "";
                 if (el.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String)
-                    item.Body = b.GetString() ?? "";
+                    item.Body = CleanBody(b.GetString() ?? "");
                 if (el.TryGetProperty("html_url", out var h) && h.ValueKind == JsonValueKind.String)
                     item.PageUrl = h.GetString() ?? "";
                 if (el.TryGetProperty("published_at", out var p) && p.ValueKind == JsonValueKind.String)

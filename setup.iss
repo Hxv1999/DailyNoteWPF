@@ -1,5 +1,5 @@
 ﻿#define MyAppName "每日速记"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.0.2"
 #define MyAppPublisher "少年如故"
 #define MyAppURL "https://github.com/Hxv1999/DailyNoteWPF"
 #define MyAppExeName "每日速记.exe"
@@ -20,7 +20,7 @@ DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
 AllowNoIcons=yes
 OutputDir=installer
-OutputBaseFilename=每日速记_1.0.1_安装包
+OutputBaseFilename=每日速记_1.0.2_安装包
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max

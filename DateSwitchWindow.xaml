@@ -24,7 +24,7 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="{DynamicResource SoftHover}"/>
-                                <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource CalAccent}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -50,11 +50,11 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Border x:Name="bd" Background="Transparent" CornerRadius="6" Margin="2"
-                                BorderThickness="0" BorderBrush="{DynamicResource Accent}">
+                                BorderThickness="0" BorderBrush="{DynamicResource CalAccent}">
                             <Grid>
                                 <ContentPresenter HorizontalAlignment="Center"
                                                   VerticalAlignment="Center" Margin="0,0,0,3"/>
-                                <Ellipse x:Name="dot" Width="3" Height="3" Fill="{DynamicResource Accent}"
+                                <Ellipse x:Name="dot" Width="3" Height="3" Fill="{DynamicResource CalAccent}"
                                          HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                          Margin="0,0,0,5" Visibility="Collapsed"/>
                             </Grid>
@@ -63,7 +63,7 @@
                             <DataTrigger Binding="{Binding HasRecord}" Value="True">
                                 <Setter TargetName="bd" Property="Background" Value="{DynamicResource SoftBg}"/>
                                 <Setter TargetName="bd" Property="BorderThickness" Value="1"/>
-                                <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource CalAccent}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsToday}" Value="True">
                                 <Setter TargetName="dot" Property="Visibility" Value="Visible"/>
@@ -184,7 +184,7 @@
                                     VerticalAlignment="Center">
                             <Button x:Name="todayBtn" Content="回到今日" Width="84" Height="30" FontSize="11.5"
                                     Margin="0,0,8,0" Click="TodayBtn_Click"
-                                    Background="{DynamicResource Accent}" Foreground="White" BorderThickness="0"
+                                    Background="{DynamicResource CalAccent}" Foreground="White" BorderThickness="0"
                                     Style="{StaticResource DlgBtn}"/>
                             <Button x:Name="cancelBtn" Content="取消" Width="70" Height="30" FontSize="11.5"
                                     IsCancel="True" Click="CancelBtn_Click"

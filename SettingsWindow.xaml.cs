@@ -567,7 +567,7 @@ namespace DailyNote
         {
             cur = new Store.Settings
             {
-                theme = "acrylic", paper_color = "经典米黄", transparency = 95,
+                theme = "acrylic", paper_color = "经典", transparency = 95,
                 color_mode = Theme.Light, minimize_to_tray = true, data_folder = "",
                 number_rules = NumberRule.DefaultRules(), active_rule = 0
             };

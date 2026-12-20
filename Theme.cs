@@ -17,7 +17,7 @@ namespace DailyNote
         /// 每项：底色 / 标题栏色 / 标题栏hover / 边框色 / 正文文字色 / 提示文字色</summary>
         private static readonly Dictionary<string, string[]> DarkPaperColors = new Dictionary<string, string[]>
         {
-            { "经典米黄", new[]{ "#1E201C", "#3B4A3B", "#4C5D4C", "#4B4938", "#E8E5DA", "#A9BFA9" } },
+            { "经典", new[]{ "#1E201C", "#3B4A3B", "#4C5D4C", "#4B4938", "#E8E5DA", "#A9BFA9" } },
             { "奶油白",   new[]{ "#201E19", "#4B4128", "#5D5134", "#4B4532", "#EDE7D9", "#C8AC6E" } },
             { "米杏色",   new[]{ "#221C18", "#503A2A", "#624936", "#503E30", "#EDE3D9", "#D19A72" } },
             { "樱花粉",   new[]{ "#221B1D", "#50353B", "#62454C", "#50373B", "#EEDFE2", "#D394A2" } },
@@ -60,6 +60,36 @@ namespace DailyNote
         }
         private static void Set(string key, Brush brush) { Application.Current.Resources[key] = brush; }
 
+        /// <summary>读取 Windows 系统强调色（透明/亚克力模式下日期高亮使用）。
+        /// 优先取 DWM AccentColor（DWORD，ABGR），失败则回退到 WPF 窗口玻璃色。</summary>
+        public static Color SystemAccentColor()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\DWM"))
+                {
+                    object v = k == null ? null : k.GetValue("AccentColor");
+                    if (v != null)
+                    {
+                        uint abgr = unchecked((uint)Convert.ToInt32(v));
+                        byte a = (byte)((abgr >> 24) & 0xFF);
+                        byte b = (byte)((abgr >> 16) & 0xFF);
+                        byte g = (byte)((abgr >> 8) & 0xFF);
+                        byte r = (byte)(abgr & 0xFF);
+                        return Color.FromArgb(a == 0 ? (byte)255 : a, r, g, b);
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                Color glass = SystemParameters.WindowGlassColor;
+                if (glass.A > 0) return Color.FromArgb(255, glass.R, glass.G, glass.B);
+            }
+            catch { }
+            return C("#3F6EA8");
+        }
+
         /// <summary>按配置刷新全局动态资源，并对指定窗口套用原生材质。</summary>
         public static void Apply(Store.Settings s, Window w)
         {
@@ -72,7 +102,7 @@ namespace DailyNote
             if (!acrylic)
             {
                 var dict = dark ? DarkPaperColors : Store.PaperColors;
-                string name = dict.ContainsKey(s.paper_color) ? s.paper_color : "经典米黄";
+                string name = dict.ContainsKey(s.paper_color) ? s.paper_color : "经典";
                 paper = dict[name];
             }
 
@@ -114,6 +144,9 @@ namespace DailyNote
             Set("NavSelBg", B(dark ? "#33465F" : "#DCE8F7"));
             Set("Accent", B(dark ? "#74A7E2" : "#3F6EA8"));
             Set("AccentHover", B(dark ? "#5E91CF" : "#335F92"));
+            // 切换日期窗口的日期高亮色：类纸模式跟随当前纸张标题栏色，透明模式取系统强调色。
+            // 不加入下方 surfaces 缩放列表，保持实色、清晰可读。
+            Set("CalAccent", acrylic ? new SolidColorBrush(SystemAccentColor()) : B(paper[1]));
             Set("AccentText", B(dark ? "#8FBBEE" : "#2B5D99"));
             Set("AccentSoftBg", B(dark ? "#2F4156" : "#EEF4FB"));
             Set("Track", B(dark ? "#3D4652" : "#E3E9F1"));

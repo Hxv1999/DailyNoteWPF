@@ -2,7 +2,7 @@
 
 一款 Windows 桌面便签工具，像笔记本一样每天自动打开当天的文本文件，支持 Word 式自动编号、原生亚克力透明外观与深色模式。
 
-![版本](https://img.shields.io/badge/version-v1.0.1-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
+![版本](https://img.shields.io/badge/version-v1.0.2-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
 
 ## 功能特性
 
@@ -37,7 +37,7 @@
 5. Shift+回车为普通换行（不新增编号）。
 6. 点标题栏日期（如 `12-19 ▾`）打开月历，点高亮日期切换、用 ‹ / › 翻月；「回到今日」随时返回当天。
 7. 编辑区按 ↑ / ↓ 按逻辑行跳到上一行 / 下一行（自动换行的长行算一条）。
-7. 点标题栏 `v1.0.1` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。
+7. 点标题栏 `v1.0.2` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。
 
 完整说明见 [使用说明.txt](使用说明.txt)。
 
