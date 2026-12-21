@@ -1,5 +1,5 @@
 {
-  "api-scope": [],
+  "api-scope": ["trim.file.sharedAccess"],
   "data-share": {
     "shares": [
       { "name": "dailynote" }

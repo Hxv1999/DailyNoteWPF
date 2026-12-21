@@ -46,7 +46,11 @@ start_app() {
         return 1
     }
 
+    # fnOS 注入的用户授权目录 / 数据共享目录，透传给后端以在设置页列出，
+    # 用户给权限后即可直接选中 NAS 上已有的笔记文件夹。
     NOTE_DATA_DIR="$DATA_DIR" NOTE_PORT="$PORT" NOTE_HOST="0.0.0.0" \
+        NOTE_ACCESSIBLE_DIRS="${TRIM_DATA_ACCESSIBLE_PATHS:-}" \
+        NOTE_DATA_SHARE_PATHS="${TRIM_DATA_SHARE_PATHS:-}" \
         "$py" server.py >> "$LOG_FILE" 2>&1 &
     echo "$!" > "$PID_FILE"
 

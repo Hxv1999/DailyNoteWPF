@@ -20,6 +20,7 @@ API:
 import os
 import json
 import re
+import html
 import threading
 from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -74,14 +75,73 @@ def note_path(date):
     return os.path.join(data_dir(), date + ".json")
 
 
+def txt_path(date):
+    return os.path.join(data_dir(), date + ".txt")
+
+
+def read_note(date):
+    """读取某天笔记：优先 .json（Web 版），否则兼容桌面版 .txt 纯文本。"""
+    jp = note_path(date)
+    if os.path.isfile(jp):
+        return read_json(jp, {"html": "", "text": ""})
+    tp = txt_path(date)
+    if os.path.isfile(tp):
+        try:
+            with open(tp, "r", encoding="utf-8") as f:
+                text = f.read()
+        except UnicodeDecodeError:
+            try:
+                with open(tp, "r", encoding="gbk") as f:
+                    text = f.read()
+            except Exception:
+                text = ""
+        except Exception:
+            text = ""
+        # 每行一个段落，转义后作为 html，纯文本作为 text
+        html_body = "".join("<p>" + html.escape(line) + "</p>" for line in text.splitlines())
+        return {"html": html_body, "text": text, "updated": ""}
+    return {"html": "", "text": ""}
+
+
+def authorized_dirs():
+    """fnOS 通过环境变量注入的、用户已授权的共享文件夹路径（冒号分隔）。"""
+    out = []
+    for key in ("NOTE_ACCESSIBLE_DIRS", "NOTE_DATA_SHARE_PATHS"):
+        raw = os.environ.get(key, "") or ""
+        # os.pathsep：飞牛 Linux 为冒号，本地 Windows 为分号（避免切开 C: 盘符）
+        for p in raw.split(os.pathsep):
+            p = p.strip()
+            if p and os.path.isdir(p):
+                out.append(p)
+    return out
+
+
 def available_dirs():
-    """列出 ROOT_DIR 下已有的子目录，供设置页快速选择。"""
+    """列出可供选择的笔记目录：用户授权目录本身 + 其下的子目录 + ROOT_DIR 子目录。"""
     dirs = []
+
+    def add(p):
+        if p and p not in dirs:
+            dirs.append(p)
+
+    # 已授权的共享文件夹本身（用户最常想选的就是它）
+    for p in authorized_dirs():
+        add(p)
+    # 授权文件夹下的一级子目录（方便直接选到里面的笔记文件夹）
+    for p in authorized_dirs():
+        try:
+            for name in sorted(os.listdir(p)):
+                fp = os.path.join(p, name)
+                if os.path.isdir(fp) and not name.startswith("."):
+                    add(fp)
+        except Exception:
+            pass
+    # 默认挂载目录的子目录
     try:
         for name in sorted(os.listdir(ROOT_DIR)):
             fp = os.path.join(ROOT_DIR, name)
             if os.path.isdir(fp) and not name.startswith("."):
-                dirs.append(fp)
+                add(fp)
     except Exception:
         pass
     return dirs
@@ -112,18 +172,32 @@ def load_settings():
 
 
 def list_dates():
-    dates = []
+    dates = set()
     current = data_dir()
-    for name in os.listdir(current):
-        m = re.match(r"^(\d{4}-\d{2}-\d{2})\.json$", name)
+    try:
+        names = os.listdir(current)
+    except Exception:
+        names = []
+    # .json（Web 版）与 .txt（桌面版）都识别为有内容的笔记
+    for name in names:
+        m = re.match(r"^(\d{4}-\d{2}-\d{2})\.(json|txt)$", name)
         if not m:
             continue
-        data = read_json(os.path.join(current, name), {})
-        text = data.get("text", "")
+        date = m.group(1)
+        if date in dates:
+            continue
+        if m.group(2) == "json":
+            data = read_json(os.path.join(current, name), {})
+            text = data.get("text", "")
+        else:
+            try:
+                with open(os.path.join(current, name), "r", encoding="utf-8") as f:
+                    text = f.read()
+            except Exception:
+                text = ""
         if text and text.strip():
-            dates.append(m.group(1))
-    dates.sort(reverse=True)
-    return dates
+            dates.add(date)
+    return sorted(dates, reverse=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -158,7 +232,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.3-05"})
+            return self._send(200, {"ok": True, "version": "1.0.3-06"})
 
         if path == "/api/data-dir":
             s = load_settings()
@@ -174,10 +248,10 @@ class Handler(BaseHTTPRequestHandler):
             notes = []
             try:
                 for name in os.listdir(data_dir()):
-                    m = re.match(r"^(\d{4}-\d{2}-\d{2})\.json$", name)
+                    m = re.match(r"^(\d{4}-\d{2}-\d{2})\.(json|txt)$", name)
                     if not m:
                         continue
-                    d = read_json(os.path.join(data_dir(), name), {})
+                    d = read_note(m.group(1))
                     notes.append({
                         "date": m.group(1),
                         "html": d.get("html", ""),
@@ -196,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
             date = parse_qs(parsed.query).get("date", [""])[0]
             if not DATE_RE.match(date):
                 return self._send(400, {"error": "invalid date"})
-            data = read_json(note_path(date), {"html": "", "text": ""})
+            data = read_note(date)
             return self._send(200, {
                 "html": data.get("html", ""),
                 "text": data.get("text", ""),

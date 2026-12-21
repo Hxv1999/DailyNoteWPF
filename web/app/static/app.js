@@ -146,16 +146,10 @@
     if (!state.dirty || !state.current) return;
     clearTimeout(state.saveTimer);
     var editor = $('editor');
+    // 只读取当前 DOM 保存，绝不重写 innerHTML —— 重写会重置光标，
+    // 导致「输入 1. 变成 .1」和「回车后光标往上蹦」。编号在回车/删除时已排好。
     var html = editor.innerHTML;
     var text = editor.innerText || '';
-    // 自动重排编号后保存
-    var lines = AN.renumberLines(getLines(), rules());
-    // 只在纯文本无富内容时回写（避免破坏 html），富内容场景保留 html
-    var rich = /<(img|a|b|strong|i|em)\b/i.test(html);
-    if (!rich) {
-      editor.innerHTML = lines.map(function (l) { return '<p>' + escapeHtml(l) + '</p>'; }).join('');
-      html = editor.innerHTML;
-    }
     post('/api/note', { date: state.current, html: html, text: text }).then(function () {
       state.dirty = false;
       setSaveState('已保存');
@@ -186,13 +180,53 @@
   function setCaret(el, offset) {
     var sel = window.getSelection();
     var range = document.createRange();
-    var node = el.firstChild;
-    if (!node) { range.selectNodeContents(el); range.collapse(true); }
-    else if (node.nodeType === 3) {
-      range.setStart(node, Math.min(offset, node.nodeValue.length));
-      range.collapse(true);
-    } else { range.selectNodeContents(el); range.collapse(false); }
+    if (el.childNodes.length === 0) { range.selectNodeContents(el); range.collapse(true); }
+    else {
+      // 在所有文本节点中按 offset 定位（兼容行内有富内容的情况）
+      var walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null, false);
+      var node, remaining = offset, placed = false;
+      while ((node = walker.nextNode())) {
+        var len = node.nodeValue.length;
+        if (remaining <= len) {
+          range.setStart(node, remaining); range.collapse(true); placed = true; break;
+        }
+        remaining -= len;
+      }
+      if (!placed) { range.selectNodeContents(el); range.collapse(false); }
+    }
     sel.removeAllRanges(); sel.addRange(range);
+  }
+
+  // 光标在编辑器内的全局文本偏移（用于重排后精确恢复，避免光标乱跳）
+  function getCaretGlobalOffset() {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return -1;
+    var r = sel.getRangeAt(0).cloneRange();
+    var editor = $('editor');
+    if (!editor.contains(r.startContainer)) return -1;
+    var pre = r.cloneRange();
+    pre.selectNodeContents(editor);
+    pre.setEnd(r.startContainer, r.startOffset);
+    return pre.toString().length;
+  }
+  function setCaretGlobalOffset(offset) {
+    if (offset < 0) return;
+    var editor = $('editor');
+    var walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT, null, false);
+    var node, remaining = offset;
+    while ((node = walker.nextNode())) {
+      var len = node.nodeValue.length;
+      if (remaining <= len) {
+        var r = document.createRange();
+        r.setStart(node, remaining); r.collapse(true);
+        var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        return;
+      }
+      remaining -= len;
+    }
+    var r2 = document.createRange();
+    r2.selectNodeContents(editor); r2.collapse(false);
+    var sel2 = window.getSelection(); sel2.removeAllRanges(); sel2.addRange(r2);
   }
 
   function handleEnter(e) {
@@ -222,8 +256,10 @@
       block.parentNode.insertBefore(p, block.nextSibling);
       setCaret(p, next.prefix.length);
     }
-    // 全文重排（保持连续编号）
+    // 全文重排（保持连续编号），并保持光标相对位置不跳动
+    var caret = getCaretGlobalOffset();
     renumberEditor();
+    setCaretGlobalOffset(caret);
     scheduleSave();
     updateCounts();
   }
@@ -238,8 +274,14 @@
     var numbered = AN.renumberLines(lines, rules());
     blocks.forEach(function (b, i) {
       if (numbered[i] !== lines[i]) {
-        // 只替换编号前缀部分，保留富内容（链接/图片）
-        b.innerHTML = escapeHtml(numbered[i]);
+        // 含富内容（链接/图片/加粗）的行整行重写会破坏内容，跳过；
+        // 纯编号行安全地只改第一个文本节点，避免整块 innerHTML 抖动。
+        if (b.querySelector('a, img, b, strong, i, em')) return;
+        if (b.firstChild && b.firstChild.nodeType === 3) {
+          b.firstChild.nodeValue = numbered[i];
+        } else {
+          b.textContent = numbered[i];
+        }
       }
     });
   }
@@ -439,7 +481,14 @@
 
     // 输入法合成
     editor.addEventListener('compositionstart', function () { state.composing = true; });
-    editor.addEventListener('compositionend', function () { state.composing = false; });
+    editor.addEventListener('compositionend', function () {
+      state.composing = false;
+      // 中文上屏后补一次重排（合成期间被跳过），同样保持光标不动
+      var caret = getCaretGlobalOffset();
+      renumberEditor();
+      if (caret >= 0) setCaretGlobalOffset(caret);
+      scheduleSave(); updateCounts();
+    });
 
     editor.addEventListener('keydown', function (e) {
       if (e.key === 'Enter') handleEnter(e);
@@ -447,6 +496,13 @@
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); }
     });
     editor.addEventListener('input', function () {
+      // 删除行后自动递减：输入/删除时做一次全文重排，但保持光标位置不动。
+      // 输入法合成期间跳过，避免打断；合成结束后由 compositionend 补一次。
+      if (!state.composing) {
+        var caret = getCaretGlobalOffset();
+        renumberEditor();
+        if (caret >= 0) setCaretGlobalOffset(caret);
+      }
       scheduleSave(); updateCounts();
     });
     editor.addEventListener('paste', handlePaste);

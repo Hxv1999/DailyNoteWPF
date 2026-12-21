@@ -2,7 +2,7 @@
 
 一款轻量便签工具，像笔记本一样每天自动打开当天的记录，支持 Word 式自动编号。提供 **Windows 桌面版**（原生亚克力）与 **Web 版**（可部署到飞牛 NAS，浏览器多端访问）。
 
-![版本](https://img.shields.io/badge/version-v1.0.3-05-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011%20%2F%20%E9%A3%9E%E7%89%9B%20NAS-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
+![版本](https://img.shields.io/badge/version-v1.0.3-06-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011%20%2F%20%E9%A3%9E%E7%89%9B%20NAS-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
 
 ## 功能特性
 
@@ -41,7 +41,7 @@ Release 中的 `DailyNoteWPF-fnos-<版本>.fpk` 是飞牛原生应用包，装�
 3. 提示「来源未知」时选继续安装（未签名应用，正常提示）。
 4. 装完在飞牛桌面打开「每日速记」，浏览器访问 `http://NAS的IP:8765`。
 
-> 飞牛 fpk 内部版本为纯三段数字（如 1.0.5），对应项目版本 v1.0.3-05（飞牛要求该格式）。
+> 飞牛 fpk 内部版本为纯三段数字（如 1.0.6），对应项目版本 v1.0.3-06（飞牛要求该格式）。
 
 ### Web 版（Docker / Compose，备用）
 
@@ -64,7 +64,7 @@ Release 中的 `DailyNoteWPF-fnos-docker-<版本>.zip` 是 Docker 部署包，�
 7. 编辑区按 ↑ / ↓ 按逻辑行跳到上一行 / 下一行（自动换行的长行算一条）。
 8. 在写好的编号条目上右键，可「继续编号」或「重新开始编号」；右键点击链接可「取消超链接」。
 9. 直接 Ctrl+V 粘贴截图即可插入图片。
-10. 点标题栏 `v1.0.3-04` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。（飞牛 Web 版标题栏版本显示为 v1.0.3-05）
+10. 点标题栏 `v1.0.3-04` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。（飞牛 Web 版标题栏版本显示为 v1.0.3-06）
 
 完整说明见 [使用说明.txt](使用说明.txt)。
 
