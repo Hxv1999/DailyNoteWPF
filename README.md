@@ -1,8 +1,8 @@
 # 每日速记
 
-一款 Windows 桌面便签工具，像笔记本一样每天自动打开当天的文本文件，支持 Word 式自动编号、原生亚克力透明外观与深色模式。
+一款轻量便签工具，像笔记本一样每天自动打开当天的记录，支持 Word 式自动编号。提供 **Windows 桌面版**（原生亚克力）与 **Web 版**（可部署到飞牛 NAS，浏览器多端访问）。
 
-![版本](https://img.shields.io/badge/version-v1.0.3-04-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
+![版本](https://img.shields.io/badge/version-v1.0.3-04-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011%20%2F%20Web-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
 
 ## 功能特性
 
@@ -31,6 +31,16 @@
 - 卸载：控制面板 → 程序和功能 → 每日速记。
 
 也可下载 Release 中的绿色版 exe 直接运行（无需安装）。
+
+### Web 版（飞牛 NAS / Docker）
+
+Release 中的 `DailyNoteWPF-Web-fnos-<版本>.zip` 是 Web 版部署包，可部署到飞牛 NAS 或其他支持 Docker 的环境，用浏览器在手机 / 电脑 / 平板访问。
+
+1. 下载部署包，解压后整个文件夹上传到 NAS（如 `/vol1/1000/每日速记/`）。
+2. 飞牛后台 → Docker → Compose → 新建项目，选择该文件夹，部署。
+3. 浏览器访问 `http://NAS的IP:8765`。
+
+详见部署包内的 `部署说明.md`，或仓库 `web/部署说明.md`。Web 版数据保存在 NAS 本地，与桌面版数据相互独立。
 
 ## 快速上手
 
