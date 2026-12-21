@@ -252,9 +252,16 @@ namespace DailyNote
                 if (imeComposing || e.Handled) return;
                 if (Keyboard.Modifiers == ModifierKeys.None)
                 {
-                    // 已在首行按↑或末行按↓时，MoveCaretLogicalLine 返回 false。
-                    // 此时必须吞掉按键：否则 RichTextBox 默认行为会把光标跳到行头/行尾。
-                    MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1);
+                    if (!MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1))
+                    {
+                        // 已在首行按↑ -> 跳到第一行行头；已在末行按↓ -> 跳到最后一行行尾。
+                        // 显式设置光标，不依赖 RichTextBox 默认行为（其表现不稳定）。
+                        var paras = RichText.Paragraphs(noteBox.Document);
+                        if (paras.Count > 0)
+                            noteBox.CaretPosition = e.Key == Key.Up
+                                ? paras[0].ContentStart
+                                : paras[paras.Count - 1].ContentEnd;
+                    }
                     e.Handled = true;
                 }
                 return;

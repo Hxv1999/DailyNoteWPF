@@ -2,7 +2,7 @@
 
 一款 Windows 桌面便签工具，像笔记本一样每天自动打开当天的文本文件，支持 Word 式自动编号、原生亚克力透明外观与深色模式。
 
-![版本](https://img.shields.io/badge/version-v1.0.3-02-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
+![版本](https://img.shields.io/badge/version-v1.0.3-03-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
 
 ## 功能特性
 
@@ -43,7 +43,7 @@
 7. 编辑区按 ↑ / ↓ 按逻辑行跳到上一行 / 下一行（自动换行的长行算一条）。
 8. 在写好的编号条目上右键，可「继续编号」或「重新开始编号」；右键点击链接可「取消超链接」。
 9. 直接 Ctrl+V 粘贴截图即可插入图片。
-10. 点标题栏 `v1.0.3-02` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。
+10. 点标题栏 `v1.0.3-03` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。
 
 完整说明见 [使用说明.txt](使用说明.txt)。
 
@@ -62,7 +62,7 @@ dotnet build -c Release
 # 自包含单文件发布（内置运行时，可独立运行）
 dotnet publish -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
-  -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish_v103_02
+  -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish_v103_03
 
 # 制作安装包（需安装 Inno Setup 6，编译 setup.iss）
 ISCC.exe setup.iss
