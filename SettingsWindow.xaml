@@ -395,8 +395,8 @@
                                         BorderThickness="1.2" CornerRadius="9" Padding="14,12">
                                     <Grid>
                                         <StackPanel VerticalAlignment="Center">
-                                            <TextBlock Text="最小化到系统托盘" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                            <TextBlock Text="开启后点最小化会缩到屏幕右下角，双击托盘图标恢复" FontSize="10.5"
+                                            <TextBlock Text="点击关闭按钮到任务栏" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                            <TextBlock Text="开启后点标题栏 ✕ 会缩到屏幕右下角托盘，双击图标恢复；退出请走托盘右键菜单" FontSize="10.5"
                                                        Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0"/>
                                         </StackPanel>
                                         <CheckBox x:Name="traySwitch" Style="{StaticResource Switch}"
@@ -579,15 +579,18 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.3-04 本次更新" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.7.7 本次更新" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 检查更新优化：GitHub 访问受限时不再显示红色失败，改为友好提示并回退本地缓存结果"
+                                        <TextBlock Text="· 工具栏底色与主体一致、模块间距重新调整；字体下拉显示中文名并像 Word 一样预览"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 网络异常时保留上次检查结果与下载入口，更新日志仍可查看"
+                                        <TextBlock Text="· 字体色/背景色改为图标+色条+箭头样式；“更多颜色”改为主题化自绘取色器，不再是系统旧对话框"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 保留图片粘贴、超链接、右键继续/重新开始编号、主题化右键菜单"
+                                        <TextBlock Text="· 工具栏支持系统字体、字号增减/选择、加粗、下划线；两端格式互通不丢失"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 修复 Ctrl+Z 撤销失效、图片行回车整行被删；飞牛图片行回车退出编号"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>

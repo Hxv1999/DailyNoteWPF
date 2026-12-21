@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """
 每日速记 Web 版后端 —— 零第三方依赖，Python 标准库实现。
-数据持久化到本地 /data 卷（飞牛 NAS 挂载目录），按日期存 .json 文件；
+数据持久化到本地 /data 卷（飞牛 NAS 挂载目录），按日期存统一加密格式 .hx 文件；
+.hx = 魔数头 + XOR 混淆的 Base64 JSON，Windows 桌面端与飞牛端共用同一密钥和文件。
 图片以 base64 内嵌在笔记里，避免额外文件管理。
 
 API:
@@ -21,6 +22,7 @@ import os
 import json
 import re
 import html
+import base64
 import threading
 from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -39,6 +41,7 @@ MIME = {
     ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json; charset=utf-8",
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+NOTE_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.(hx|json|txt)$")
 _lock = threading.Lock()
 
 DEFAULT_SETTINGS = {
@@ -79,13 +82,121 @@ def txt_path(date):
     return os.path.join(data_dir(), date + ".txt")
 
 
+# ===== 统一加密格式 .hx：魔数头 + XOR 混淆的 Base64 JSON，Windows / 飞牛共用同一密钥 =====
+HX_MAGIC = "HXNOTE1"
+HX_KEY = b"DailyNote.HX.2026.hxnote.v1"
+
+
+def hx_path(date):
+    return os.path.join(data_dir(), date + ".hx")
+
+
+def hx_encode(obj):
+    raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    enc = bytes(b ^ HX_KEY[i % len(HX_KEY)] for i, b in enumerate(raw))
+    return HX_MAGIC + "\n" + base64.b64encode(enc).decode("ascii") + "\n"
+
+
+def hx_decode(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            lines = [ln.strip() for ln in f if ln.strip()]
+        if len(lines) < 2 or lines[0] != HX_MAGIC:
+            return None
+        enc = base64.b64decode("".join(lines[1:]))
+        raw = bytes(b ^ HX_KEY[i % len(HX_KEY)] for i, b in enumerate(enc))
+        obj = json.loads(raw.decode("utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def read_hx(date):
+    return hx_decode(hx_path(date))
+
+
+def backup_legacy(date):
+    """迁移：旧 .txt/.json/.rich 改名为 .hxbak 备份，之后只认 .hx。"""
+    for ext in (".txt", ".json", ".rich.xamlpkg"):
+        p = os.path.join(data_dir(), date + ext)
+        if not os.path.isfile(p):
+            continue
+        try:
+            bak = p + ".hxbak"
+            if os.path.exists(bak):
+                os.remove(bak)
+            os.rename(p, bak)
+        except Exception:
+            pass
+
+
+def write_note(date, obj):
+    """写统一 .hx；图片统一在 html 字段（base64 data URI），并把旧格式文件改名备份。"""
+    obj = dict(obj)
+    # 图片/富文本一律以 html 为唯一载体。不再保留桌面端旧的 rich（WPF 私有 XamlPackage）：
+    # 它只含 Windows 自己贴的图，飞牛保存后会让 Windows 端误用旧图而看不到新图。
+    obj["rich"] = ""
+    # text 由 html 重新生成，保证每个 <p> 之间只有一个 \n。
+    # 图片 <img> 在 text 里用占位符表示，让 Windows 能识别图片段落的位置。
+    if obj.get("html"):
+        obj["text"] = html_to_text(obj["html"])
+    tmp = hx_path(date) + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(hx_encode(obj))
+    os.replace(tmp, hx_path(date))
+    backup_legacy(date)
+
+
+def html_to_text(html_str):
+    """contenteditable 的 HTML -> 桌面版 txt 的纯文本（每行一段）。
+    图片 <img> 用 \\uFFFC 占位（与 WPF 图片段落一致），让两端纯文本也能对齐。"""
+    s = html_str or ""
+    s = re.sub(r"(?i)<br\s*/?>", "\n", s)
+    # 图片占位符：WPF 的 FlowDocument 把图片段落读成 \uFFFC
+    s = re.sub(r"(?i)<img\b[^>]*/?>", "\ufffc", s)
+    s = re.sub(r"(?i)</(?:p|div|li|h[1-6]|tr)>", "\n", s)
+    s = re.sub(r"(?s)<[^>]+>", "", s)
+    s = html.unescape(s)
+    lines = [ln.rstrip() for ln in s.splitlines()]
+    while lines and not lines[-1].strip():
+        lines.pop()
+    return "\n".join(lines)
+
+
+def write_text(path, text):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def read_note(date):
-    """读取某天笔记：优先 .json（Web 版），否则兼容桌面版 .txt 纯文本。"""
+    """读取某天笔记：优先统一加密格式 .hx；未迁移的旧数据按文件修改时间取 .json/.txt。"""
+    d = read_hx(date)
+    if d is not None:
+        return {
+            "html": d.get("html", ""),
+            "text": d.get("text", ""),
+            "updated": d.get("updated", ""),
+            "rich": d.get("rich", ""),
+        }
+
     jp = note_path(date)
-    if os.path.isfile(jp):
-        return read_json(jp, {"html": "", "text": ""})
     tp = txt_path(date)
-    if os.path.isfile(tp):
+    j_mtime = os.path.getmtime(jp) if os.path.isfile(jp) else 0
+    t_mtime = os.path.getmtime(tp) if os.path.isfile(tp) else 0
+
+    if j_mtime and j_mtime >= t_mtime:
+        data = read_json(jp, {"html": "", "text": ""})
+        if not isinstance(data, dict):
+            data = {}
+        return {
+            "html": data.get("html", ""),
+            "text": data.get("text", ""),
+            "updated": data.get("updated", ""),
+        }
+
+    if t_mtime:
         try:
             with open(tp, "r", encoding="utf-8") as f:
                 text = f.read()
@@ -97,9 +208,9 @@ def read_note(date):
                 text = ""
         except Exception:
             text = ""
-        # 每行一个段落，转义后作为 html，纯文本作为 text
         html_body = "".join("<p>" + html.escape(line) + "</p>" for line in text.splitlines())
         return {"html": html_body, "text": text, "updated": ""}
+
     return {"html": "", "text": ""}
 
 
@@ -178,15 +289,18 @@ def list_dates():
         names = os.listdir(current)
     except Exception:
         names = []
-    # .json（Web 版）与 .txt（桌面版）都识别为有内容的笔记
+    # .hx 是统一格式；.json/.txt 仅用于未迁移的旧数据
     for name in names:
-        m = re.match(r"^(\d{4}-\d{2}-\d{2})\.(json|txt)$", name)
+        m = NOTE_FILE_RE.match(name)
         if not m:
             continue
         date = m.group(1)
         if date in dates:
             continue
-        if m.group(2) == "json":
+        if m.group(2) == "hx":
+            data = hx_decode(os.path.join(current, name)) or {}
+            text = data.get("text", "")
+        elif m.group(2) == "json":
             data = read_json(os.path.join(current, name), {})
             text = data.get("text", "")
         else:
@@ -232,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.7"})
+            return self._send(200, {"ok": True, "version": "1.0.7.7"})
 
         if path == "/api/data-dir":
             s = load_settings()
@@ -246,17 +360,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/sync/notes":
             # 批量导出全部笔记（含 updated），供桌面端下载/智能同步比较
             notes = []
+            seen = set()
             try:
                 for name in os.listdir(data_dir()):
-                    m = re.match(r"^(\d{4}-\d{2}-\d{2})\.(json|txt)$", name)
+                    m = NOTE_FILE_RE.match(name)
                     if not m:
                         continue
-                    d = read_note(m.group(1))
+                    date = m.group(1)
+                    if date in seen:
+                        continue
+                    seen.add(date)
+                    d = read_note(date)
                     notes.append({
-                        "date": m.group(1),
+                        "date": date,
                         "html": d.get("html", ""),
                         "text": d.get("text", ""),
                         "updated": d.get("updated", ""),
+                        "rich": d.get("rich", ""),
                     })
             except Exception:
                 pass
@@ -302,14 +422,18 @@ class Handler(BaseHTTPRequestHandler):
             date = body.get("date", "")
             if not DATE_RE.match(date):
                 return self._send(400, {"error": "invalid date"})
+            text = body.get("text", "")
+            if not text:
+                text = html_to_text(body.get("html", ""))
             obj = {
                 "html": body.get("html", ""),
-                "text": body.get("text", ""),
+                "text": text,
                 "updated": datetime.now().isoformat(timespec="seconds"),
+                "rich": body.get("rich", ""),
             }
             with _lock:
-                write_json(note_path(date), obj)
-            return self._send(200, {"ok": True})
+                write_note(date, obj)
+            return self._send(200, {"ok": True, "updated": obj["updated"]})
 
         if path == "/api/settings":
             if not isinstance(body, dict):
@@ -354,16 +478,17 @@ class Handler(BaseHTTPRequestHandler):
                         continue
                     incoming = str(item.get("updated", "") or "")
                     fp = note_path(date)
-                    old = read_json(fp, {})
+                    old = read_note(date)
                     if incoming and old.get("updated") and incoming <= str(old.get("updated")):
                         skipped += 1
                         continue
                     obj = {
                         "html": item.get("html", ""),
-                        "text": item.get("text", ""),
+                        "text": item.get("text", "") or html_to_text(item.get("html", "")),
                         "updated": incoming or datetime.now().isoformat(timespec="seconds"),
+                        "rich": item.get("rich", ""),
                     }
-                    write_json(fp, obj)
+                    write_note(date, obj)
                     accepted += 1
             return self._send(200, {"ok": True, "accepted": accepted, "skipped": skipped})
 

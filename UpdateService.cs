@@ -28,8 +28,8 @@ namespace DailyNote
     {
         public const string DefaultApi = "https://api.github.com/repos/Hxv1999/DailyNoteWPF/releases";
         public const string DefaultPage = "https://github.com/Hxv1999/DailyNoteWPF/releases";
-        // 界面展示用版本号（纯三段数字，与飞牛版统一）；比较版本仍用 AssemblyVersion。
-        public const string DisplayVersion = "1.0.7";
+        // 界面展示用版本号（四段 X.X.X.X：主.次.按天.当天发版序，与飞牛版统一）；比较版本仍用 AssemblyVersion。
+        public const string DisplayVersion = "1.0.7.7";
 
         private static bool checking;
         private static readonly object Gate = new object();

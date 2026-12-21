@@ -1,11 +1,16 @@
 // 富文本辅助：段落 <-> 纯文本行互转、编号前缀替换（保留图片/超链接）、自动识别链接、XAML 持久化
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
+using System.Linq;
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace DailyNote
@@ -45,18 +50,33 @@ namespace DailyNote
 
         /// <summary>
         /// 返回从段落开头起、恰好覆盖 chars 个纯文本字符的 TextPointer。
-        /// WPF 的 GetPositionAtOffset 在段落/内联边界会多算 1 个位置，故按实际选中文本长度校正。
+        /// 只在段首连续的文本 Run 内定位：遇到图片(InlineUIContainer)/超链接等非 Run
+        /// 元素立即停在其起点，绝不跨越富内容。旧实现用 GetPositionAtOffset + 校正，
+        /// 定位失败时兜底返回 p.ContentEnd，导致「含图片段落重排编号时整段（含图片）被清空」。
         /// </summary>
         private static TextPointer PositionAtTextLength(Paragraph p, int chars)
         {
             if (chars <= 0) return p.ContentStart;
-            for (int extra = 0; extra <= 3; extra++)
+            int seen = 0;
+            foreach (Inline inl in p.Inlines)
             {
-                TextPointer tp = p.ContentStart.GetPositionAtOffset(chars + extra);
-                if (tp == null) continue;
-                string selected = new TextRange(p.ContentStart, tp).Text;
-                if (selected.Length == chars) return tp;
+                if (inl is Run r)
+                {
+                    string t = r.Text;
+                    if (seen + t.Length >= chars)
+                    {
+                        TextPointer tp = r.ContentStart.GetPositionAtOffset(chars - seen);
+                        return (tp != null && tp.CompareTo(r.ContentEnd) <= 0) ? tp : r.ContentEnd;
+                    }
+                    seen += t.Length;
+                }
+                else
+                {
+                    // 图片/超链接/换行等非纯文本元素：不越过，就地截断以保护富内容
+                    return inl.ContentStart;
+                }
             }
+            // 整段纯文本且不足 chars：返回段尾（此时无图片，安全）
             return p.ContentEnd;
         }
 
@@ -68,7 +88,13 @@ namespace DailyNote
         {
             try
             {
-                TextPointer end = PositionAtTextLength(p, Math.Max(0, oldLen));
+                if (p == null) return;
+                oldLen = Math.Max(0, oldLen);
+                TextPointer end = PositionAtTextLength(p, oldLen);
+                if (end == null) return;
+                // 安全阀：绝不删除图片。若定位终点越过任何图片元素，放弃整次替换。
+                foreach (Inline inl in p.Inlines)
+                    if (inl is InlineUIContainer && end.CompareTo(inl.ContentEnd) > 0) return;
                 new TextRange(p.ContentStart, end).Text = newText ?? "";
             }
             catch { }
@@ -235,6 +261,27 @@ namespace DailyNote
             catch { }
         }
 
+        /// <summary>
+        /// 文档语义签名：正文文本 + 图片/超链接数量。XamlPackage 字节可能因图片编码细节
+        /// 每次略有差异，用它判重会产生冗余撤销点；此签名用于稳定判断"内容是否真的变了"。
+        /// </summary>
+        public static string SnapshotSignature(FlowDocument doc)
+        {
+            if (doc == null) return "";
+            int imgs = 0, links = 0;
+            foreach (Block b in doc.Blocks)
+            {
+                var p = b as Paragraph;
+                if (p == null) continue;
+                foreach (Inline inl in p.Inlines)
+                {
+                    if (inl is InlineUIContainer) imgs++;
+                    else if (inl is Hyperlink) links++;
+                }
+            }
+            return imgs + "|" + links + "|" + GetText(doc);
+        }
+
         /// <summary>文档是否含图片/超链接等富内容（决定是否需要 companion 文件）。</summary>
         public static bool HasRichContent(FlowDocument doc)
         {
@@ -271,6 +318,299 @@ namespace DailyNote
                 using (var ms = new MemoryStream(data))
                     new TextRange(doc.ContentStart, doc.ContentEnd).Load(ms, DataFormats.XamlPackage);
                 return doc;
+            }
+            catch { return null; }
+        }
+
+        // ===== HTML <-> FlowDocument（图片以 base64 data URI 内嵌，Windows 与飞牛共用同一载体）=====
+
+        /// <summary>
+        /// 把 FlowDocument 转成 HTML：段落 <p>、超链接 <a>、加粗/斜体、图片 <img src="data:image/png;base64,...">。
+        /// 图片统一写进 html 字段，飞牛 Web 端直接渲染即可看到 Windows 贴的图。
+        /// </summary>
+        public static string ToHtml(FlowDocument doc)
+        {
+            if (doc == null) return "";
+            var sb = new StringBuilder();
+            foreach (Block b in doc.Blocks)
+            {
+                var p = b as Paragraph;
+                if (p == null) continue;
+                sb.Append("<p>");
+                foreach (Inline inl in p.Inlines)
+                {
+                    if (inl is InlineUIContainer iuc && iuc.Child is Image img)
+                    {
+                        string uri = ImageSourceToDataUri(img.Source);
+                        if (uri != null) sb.Append("<img src=\"").Append(uri).Append("\" />");
+                    }
+                    else if (inl is Hyperlink h)
+                    {
+                        string label = new TextRange(h.ContentStart, h.ContentEnd).Text;
+                        string url = h.NavigateUri == null ? "" : h.NavigateUri.ToString();
+                        sb.Append("<a href=\"").Append(WebUtility.HtmlEncode(url)).Append("\">")
+                          .Append(WebUtility.HtmlEncode(label)).Append("</a>");
+                    }
+                    else if (inl is Bold bo)
+                    {
+                        sb.Append("<span style=\"font-weight:bold\">")
+                          .Append(WebUtility.HtmlEncode(InlineText(bo))).Append("</span>");
+                    }
+                    else if (inl is Italic it)
+                    {
+                        sb.Append("<span style=\"font-style:italic\">")
+                          .Append(WebUtility.HtmlEncode(InlineText(it))).Append("</span>");
+                    }
+                    else if (inl is Run run)
+                    {
+                        string style = RunStyle(run);
+                        string txt = WebUtility.HtmlEncode(run.Text);
+                        if (!string.IsNullOrEmpty(style))
+                            sb.Append("<span style=\"").Append(style).Append("\">").Append(txt).Append("</span>");
+                        else sb.Append(txt);
+                    }
+                    else
+                    {
+                        sb.Append(WebUtility.HtmlEncode(new TextRange(inl.ContentStart, inl.ContentEnd).Text));
+                    }
+                }
+                sb.Append("</p>");
+            }
+            return sb.ToString();
+        }
+
+        private static string InlineText(Inline inl)
+        {
+            return new TextRange(inl.ContentStart, inl.ContentEnd).Text;
+        }
+
+        /// <summary>把 Run 的字体/字号/前景/背景/下划线导出为 CSS style（供飞牛 Web 端渲染）。</summary>
+        private static string RunStyle(Run run)
+        {
+            var parts = new List<string>();
+            try
+            {
+                if (run.FontFamily != null && !string.IsNullOrWhiteSpace(run.FontFamily.Source))
+                    parts.Add("font-family:" + run.FontFamily.Source);
+                double fs = run.FontSize;
+                if (fs > 0 && Math.Abs(fs - 14) > 0.01) // 14 是默认字号，不写出
+                    parts.Add("font-size:" + fs.ToString("0.#") + "px");
+                var fg = run.Foreground as SolidColorBrush;
+                if (fg != null) parts.Add("color:" + BrushToHex(fg));
+                var bg = run.Background as SolidColorBrush;
+                if (bg != null && bg.Color.A > 0) parts.Add("background-color:" + BrushToHex(bg));
+                if (run.TextDecorations != null && run.TextDecorations.Contains(TextDecorations.Underline[0]))
+                    parts.Add("text-decoration:underline");
+            }
+            catch { }
+            return string.Join(";", parts);
+        }
+
+        private static string BrushToHex(SolidColorBrush brush)
+        {
+            Color c = brush.Color;
+            return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+        }
+
+        /// <summary>解析飞牛 Web 端生成的 &lt;span style="..."&gt;，还原为带样式的 Run。</summary>
+        private static void StyledText(string style, string inner, Paragraph p)
+        {
+            string text = WebUtility.HtmlDecode(StripTags(inner));
+            if (string.IsNullOrEmpty(text)) return;
+            var run = new Run(text);
+            if (!string.IsNullOrEmpty(style))
+            {
+                foreach (string decl in style.Split(';'))
+                {
+                    int eq = decl.IndexOf(':');
+                    if (eq < 0) continue;
+                    string key = decl.Substring(0, eq).Trim().ToLowerInvariant();
+                    string val = decl.Substring(eq + 1).Trim();
+                    try
+                    {
+                        if (key == "font-family" && !string.IsNullOrEmpty(val))
+                        {
+                            string name = val.Split(',')[0].Trim().Trim('"', '\'');
+                            if (!string.IsNullOrEmpty(name)) run.FontFamily = new FontFamily(name);
+                        }
+                        else if (key == "font-size")
+                        {
+                            string num = new string(val.TakeWhile(c => char.IsDigit(c) || c == '.').ToArray());
+                            if (double.TryParse(num, NumberStyles.Float, CultureInfo.InvariantCulture, out double fs) && fs > 0)
+                                run.FontSize = fs;
+                        }
+                        else if (key == "color" || key == "background-color")
+                        {
+                            string hex = val.StartsWith("#") ? val.Substring(1) : val;
+                            if (hex.Length == 6 && ColorConverter.ConvertFromString("#" + hex) is Color col)
+                            {
+                                var brush = new SolidColorBrush(col);
+                                if (key == "color") run.Foreground = brush;
+                                else run.Background = brush;
+                            }
+                        }
+                        else if (key == "text-decoration" && val.IndexOf("underline", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            run.TextDecorations = TextDecorations.Underline;
+                        }
+                        else if (key == "font-weight" && (val == "bold" || val == "700"))
+                        {
+                            run.FontWeight = FontWeights.Bold;
+                        }
+                        else if (key == "font-style" && val == "italic")
+                        {
+                            run.FontStyle = FontStyles.Italic;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            p.Inlines.Add(run);
+        }
+
+        /// <summary>把 ImageSource 编成 PNG 的 data URI；失败返回 null。</summary>
+        private static string ImageSourceToDataUri(ImageSource src)
+        {
+            try
+            {
+                BitmapSource bs = src as BitmapSource;
+                if (bs == null) return null;
+                // 冻结的 BitmapFrame 用 Clone 确保可编码
+                var enc = new PngBitmapEncoder();
+                enc.Frames.Add(BitmapFrame.Create(bs));
+                using (var ms = new MemoryStream())
+                {
+                    enc.Save(ms);
+                    return "data:image/png;base64," + Convert.ToBase64String(ms.ToArray());
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// 把 HTML（含 base64 图片）还原成 FlowDocument。
+        /// 用正则解析 <p>、<img>、<a>、<strong>/<b>、<em>/<i>，其余按文本处理。
+        /// </summary>
+        public static FlowDocument FromHtml(string html)
+        {
+            var doc = new FlowDocument();
+            if (string.IsNullOrEmpty(html)) return doc;
+            string s = html.Replace("\r\n", "\n").Replace("\r", "\n");
+            // 逐段解析 <p>...</p>；没有 <p> 时把整段当一行
+            var paraRe = new Regex(@"(?is)<p\b[^>]*>(.*?)</p>|<div\b[^>]*>(.*?)</div>");
+            var paras = paraRe.Matches(s);
+            if (paras.Count == 0)
+            {
+                AddInlineHtml(doc, new Paragraph(), StripTags(s));
+                return doc;
+            }
+            foreach (Match pm in paras)
+            {
+                string body = pm.Groups[1].Success ? pm.Groups[1].Value : pm.Groups[2].Value;
+                var p = new Paragraph();
+                ParseInlineHtml(body, p);
+                doc.Blocks.Add(p);
+            }
+            return doc;
+        }
+
+        private static void AddInlineHtml(FlowDocument doc, Paragraph p, string text)
+        {
+            if (!string.IsNullOrEmpty(text)) p.Inlines.Add(new Run(WebUtility.HtmlDecode(text)));
+            doc.Blocks.Add(p);
+        }
+
+        private static string StripTags(string s)
+        {
+            return Regex.Replace(s, @"(?s)<[^>]+>", "");
+        }
+
+        private static readonly Regex InlineRe = new Regex(
+            @"(?is)<img\b[^>]*src\s*=\s*""(?<img>[^""]+)""[^>]*/?>|" +
+            @"<a\b[^>]*href\s*=\s*""(?<href>[^""]+)""[^>]*>(?<atext>.*?)</a>|" +
+            @"<span\b[^>]*style\s*=\s*""(?<style>[^""]*)""[^>]*>(?<stext>.*?)</span>|" +
+            @"<strong\b[^>]*>(?<strong>.*?)</strong>|<b\b[^>]*>(?<b>.*?)</b>|" +
+            @"<em\b[^>]*>(?<em>.*?)</em>|<i\b[^>]*>(?<i>.*?)</i>|" +
+            @"<u\b[^>]*>(?<u>.*?)</u>|" +
+            @"(?<br><br\s*/?>)|(?<text>[^<]+)", RegexOptions.Compiled);
+
+        private static void ParseInlineHtml(string body, Paragraph p)
+        {
+            foreach (Match m in InlineRe.Matches(body))
+            {
+                if (m.Groups["img"].Success)       // <img src="data:...">
+                {
+                    var bi = DataUriToBitmapImage(m.Groups["img"].Value);
+                    if (bi != null)
+                    {
+                        double iw = bi.PixelWidth > 0 ? bi.PixelWidth : 160;
+                        double ih = bi.PixelHeight > 0 ? bi.PixelHeight : 80;
+                        double scale = Math.Min(1.0, Math.Min(400.0 / iw, 300.0 / ih));
+                        var img = new Image
+                        {
+                            Source = bi,
+                            Stretch = Stretch.Uniform,
+                            Width = Math.Max(1, iw * scale),
+                            Height = Math.Max(1, ih * scale),
+                            Margin = new Thickness(0, 4, 0, 4)
+                        };
+                        p.Inlines.Add(new InlineUIContainer(img));
+                    }
+                }
+                else if (m.Groups["href"].Success) // <a href="...">text</a>
+                {
+                    string label = WebUtility.HtmlDecode(StripTags(m.Groups["atext"].Value));
+                    var link = new Hyperlink(new Run(label));
+                    try { link.NavigateUri = new Uri(m.Groups["href"].Value); } catch { }
+                    p.Inlines.Add(link);
+                }
+                else if (m.Groups["style"].Success) // <span style="...">text</span>
+                {
+                    StyledText(m.Groups["style"].Value, m.Groups["stext"].Value, p);
+                }
+                else if (m.Groups["strong"].Success || m.Groups["b"].Success) // <strong>/<b>
+                {
+                    string t = WebUtility.HtmlDecode(StripTags(m.Groups["strong"].Success ? m.Groups["strong"].Value : m.Groups["b"].Value));
+                    p.Inlines.Add(new Bold(new Run(t)));
+                }
+                else if (m.Groups["em"].Success || m.Groups["i"].Success) // <em>/<i>
+                {
+                    string t = WebUtility.HtmlDecode(StripTags(m.Groups["em"].Success ? m.Groups["em"].Value : m.Groups["i"].Value));
+                    p.Inlines.Add(new Italic(new Run(t)));
+                }
+                else if (m.Groups["u"].Success) // <u>
+                {
+                    string t = WebUtility.HtmlDecode(StripTags(m.Groups["u"].Value));
+                    var r = new Run(t);
+                    r.TextDecorations = TextDecorations.Underline;
+                    p.Inlines.Add(r);
+                }
+                else if (m.Groups["br"].Success) // <br>
+                {
+                    p.Inlines.Add(new LineBreak());
+                }
+                else if (m.Groups["text"].Success) // 文本
+                {
+                    string t = WebUtility.HtmlDecode(m.Groups["text"].Value);
+                    if (!string.IsNullOrEmpty(t)) p.Inlines.Add(new Run(t));
+                }
+            }
+        }
+
+        private static BitmapImage DataUriToBitmapImage(string src)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(src)) return null;
+                int comma = src.IndexOf(',');
+                if (comma < 0 || !src.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)) return null;
+                byte[] bytes = Convert.FromBase64String(src.Substring(comma + 1));
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.StreamSource = new MemoryStream(bytes);
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.EndInit();
+                return bi;
             }
             catch { return null; }
         }

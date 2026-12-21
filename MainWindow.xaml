@@ -15,6 +15,7 @@
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="42"/>
+                    <RowDefinition Height="34"/>
                     <RowDefinition Height="*"/>
                 </Grid.RowDefinitions>
 
@@ -33,7 +34,7 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                                     VerticalAlignment="Center" Margin="0,0,6,0">
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.2"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.7.7"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -44,35 +45,121 @@
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="ClearBtn_Click"/>
                             <Button x:Name="pinBtn" Style="{StaticResource CaptionBtn}" Content="置顶" FontSize="11"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="PinBtn_Click"/>
-                            <Button x:Name="minBtn" Style="{StaticResource CaptionBtn}" Content="—" FontSize="13"
-                                    Width="30" Height="26" Padding="0" Margin="1,0"
-                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="MinBtn_Click"/>
-                            <Button x:Name="closeBtn" Style="{StaticResource CaptionCloseBtn}" Content="✕" FontSize="13"
-                                    Width="30" Height="26" Padding="0" Margin="1,0"
-                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="CloseBtn_Click"/>
+                            <Button x:Name="minBtn" Style="{StaticResource CaptionBtn}" Width="30" Height="26"
+                                    Padding="0" Margin="1,0" ToolTip="最小化"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="MinBtn_Click">
+                                <Path Data="M1,5 L9,5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1" Width="10" Height="10" Stretch="Uniform"/>
+                            </Button>
+                            <Button x:Name="maxBtn" Style="{StaticResource CaptionBtn}" Width="30" Height="26"
+                                    Padding="0" Margin="1,0" ToolTip="最大化 / 还原"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="MaxBtn_Click">
+                                <Grid Width="10" Height="10">
+                                    <Path x:Name="maxGlyph" Data="M1,1 L9,1 L9,9 L1,9 Z"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1" Stretch="Uniform"/>
+                                    <Path x:Name="restoreGlyph" Visibility="Collapsed"
+                                          Data="M3,1 L9,1 L9,7 L3,7 Z M1,3 L1,9 L7,9 L7,3"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1" Stretch="Uniform"/>
+                                </Grid>
+                            </Button>
+                            <Button x:Name="closeBtn" Style="{StaticResource CaptionCloseBtn}" Width="30" Height="26"
+                                    Padding="0" Margin="1,0" ToolTip="关闭"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="CloseBtn_Click">
+                                <Path Data="M1,1 L9,9 M9,1 L1,9"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1" Width="10" Height="10" Stretch="Uniform"/>
+                            </Button>
                         </StackPanel>
                     </Grid>
                 </Border>
 
+                <!-- 格式工具栏：另起一行，字体/字号/加粗/下划线/字体色/背景色 -->
+                <Border Grid.Row="1" x:Name="formatBar" Background="{DynamicResource ToolBarBg}"
+                        BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,6,0">
+                        <ComboBox x:Name="fontBox" Style="{StaticResource ToolCombo}" Width="138" Margin="0,0,2,0"
+                                  ToolTip="选择字体" SelectionChanged="FontBox_SelectionChanged">
+                            <!-- 像 Word 一样：每项用该字体自身渲染，优先显示中文名 -->
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Display}" FontFamily="{Binding Source}"
+                                               FontSize="12" TextTrimming="CharacterEllipsis"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
+                        <Button x:Name="sizeDownBtn" Style="{StaticResource ToolBtn}" Content="A−" FontSize="12"
+                                Margin="1,0,0,0" ToolTip="缩小字号" Click="SizeDownBtn_Click"/>
+                        <ComboBox x:Name="sizeBox" Style="{StaticResource ToolCombo}" Width="50" Margin="2,0"
+                                  ToolTip="字号" SelectionChanged="SizeBox_SelectionChanged"/>
+                        <Button x:Name="sizeUpBtn" Style="{StaticResource ToolBtn}" Content="A+" FontSize="12"
+                                Margin="0,0,1,0" ToolTip="放大字号" Click="SizeUpBtn_Click"/>
+                        <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
+                        <Button x:Name="boldBtn" Style="{StaticResource ToolBtn}" Content="B" FontSize="13" FontWeight="Bold"
+                                Margin="1,0,10,0" ToolTip="加粗（Ctrl+B）" Click="BoldBtn_Click"/>
+                        <Button x:Name="underlineBtn" Style="{StaticResource ToolBtn}"
+                                Margin="0,0,1,0" ToolTip="下划线（Ctrl+U）" Click="UnderlineBtn_Click">
+                            <TextBlock Text="U" FontSize="13" TextDecorations="Underline"/>
+                        </Button>
+                        <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
+                        <Button x:Name="fontColorBtn" Style="{StaticResource ToolBtn}" Padding="5,2" Margin="1,0,2,0"
+                                ToolTip="字体颜色" Click="FontColorBtn_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="A" FontSize="13" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimary}"/>
+                                <Border x:Name="fontColorSwatch" Width="16" Height="3" CornerRadius="1"
+                                        Background="#C00000" Margin="3,0,0,0" VerticalAlignment="Bottom"/>
+                                <Path Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource TextSecondary}"
+                                      StrokeThickness="1.1" Margin="5,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="bgColorBtn" Style="{StaticResource ToolBtn}" Padding="5,2" Margin="0,0,2,0"
+                                ToolTip="背景颜色" Click="BgColorBtn_Click">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Path Data="M1,8.5 L7,2.5 L10.5,6 L4.5,12 Z M9.5,1.5 L11.5,3.5 M11.5,9 L13,10.5"
+                                      Stroke="{DynamicResource TextPrimary}" StrokeThickness="1.1" Fill="Transparent"
+                                      Width="14" Height="14" VerticalAlignment="Center"/>
+                                <Border x:Name="bgColorSwatch" Width="16" Height="3" CornerRadius="1"
+                                        Background="#FFC000" Margin="3,0,0,0" VerticalAlignment="Bottom"/>
+                                <Path Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource TextSecondary}"
+                                      StrokeThickness="1.1" Margin="5,1,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
+                        <Button x:Name="formatBrushBtn" Style="{StaticResource ToolBtn}" Padding="5,2" Margin="0,0,2,0"
+                                ToolTip="格式刷：先选中文字点此按钮，再选中目标文字套用格式（Esc 取消）"
+                                Click="FormatBrushBtn_Click">
+                            <Path Data="M2.5,11.5 L2.5,8.5 L8.8,2.2 L11,4.4 L4.7,10.7 L1.7,10.7 Z M8.8,2.2 L10.2,0.8 L12.4,3 L11,4.4"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.1" Fill="Transparent" Width="15" Height="15" Stretch="Uniform"/>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
                 <!-- 笔记本编辑区（富文本：图片 / 超链接） -->
-                <RichTextBox x:Name="noteBox" Grid.Row="1"
+                <RichTextBox x:Name="noteBox" Grid.Row="2"
                              AcceptsReturn="True"
                              Background="Transparent" BorderThickness="0"
                              Foreground="{DynamicResource NoteText}"
                              CaretBrush="{DynamicResource NoteText}"
-                             SelectionBrush="{DynamicResource AccentSoftBg}"
+                             SelectionBrush="{DynamicResource SelBg}"
+                             SelectionTextBrush="{DynamicResource SelText}"
                              FontSize="14" Padding="18,14,18,14"
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                              FocusVisualStyle="{x:Null}"
                              PreviewKeyDown="NoteBox_PreviewKeyDown"
+                             KeyUp="NoteBox_KeyUp"
                              TextChanged="NoteBox_TextChanged"
                              ContextMenuOpening="NoteBox_ContextMenuOpening">
                     <RichTextBox.ContextMenu>
                         <ContextMenu x:Name="noteMenu" Style="{StaticResource NoteContextMenu}">
-                            <MenuItem Header="撤销" Command="ApplicationCommands.Undo"/>
-                            <MenuItem Header="重做" Command="ApplicationCommands.Redo"/>
+                            <MenuItem Header="撤销" InputGestureText="Ctrl+Z" Click="MenuUndo_Click"/>
+                            <MenuItem Header="重做" InputGestureText="Ctrl+Y" Click="MenuRedo_Click"/>
                             <Separator Style="{StaticResource NoteMenuSeparator}"/>
-                            <MenuItem Header="剪切" Command="ApplicationCommands.Cut"/>
+                            <MenuItem Header="加粗" InputGestureText="Ctrl+B" Click="MenuBold_Click"/>
+                            <MenuItem Header="剪切" InputGestureText="Ctrl+X" Command="ApplicationCommands.Cut"/>
                             <MenuItem Header="复制" Command="ApplicationCommands.Copy"/>
                             <MenuItem Header="粘贴" Command="ApplicationCommands.Paste"/>
                             <MenuItem Header="全选" Command="ApplicationCommands.SelectAll"/>
@@ -88,6 +175,73 @@
                 </RichTextBox>
             </Grid>
         </Border>
+
+        <!-- 字体颜色取色板 -->
+        <Popup x:Name="fontColorPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=fontColorBtn}"
+               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+            <Border CornerRadius="8" Padding="10" Background="{DynamicResource MenuBg}"
+                    BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.28" Color="#000000"/>
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="字体颜色" FontSize="11" Foreground="{DynamicResource TextSecondary}"
+                               Margin="0,0,0,7"/>
+                    <WrapPanel x:Name="fontPalette" Width="204"/>
+                    <Button Style="{StaticResource MoreColorBtn}" HorizontalAlignment="Stretch"
+                            Margin="0,9,0,0" Click="MoreFontColor_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="12" Height="12">
+                                <Ellipse.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#E53935" Offset="0"/>
+                                        <GradientStop Color="#FDD835" Offset="0.25"/>
+                                        <GradientStop Color="#43A047" Offset="0.5"/>
+                                        <GradientStop Color="#1E88E5" Offset="0.75"/>
+                                        <GradientStop Color="#8E24AA" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Ellipse.Fill>
+                            </Ellipse>
+                            <TextBlock Text="更多颜色…" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- 背景颜色取色板 -->
+        <Popup x:Name="bgColorPopup" Placement="Bottom" PlacementTarget="{Binding ElementName=bgColorBtn}"
+               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
+            <Border CornerRadius="8" Padding="10" Background="{DynamicResource MenuBg}"
+                    BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.28" Color="#000000"/>
+                </Border.Effect>
+                <StackPanel>
+                    <TextBlock Text="背景颜色" FontSize="11" Foreground="{DynamicResource TextSecondary}"
+                               Margin="0,0,0,7"/>
+                    <WrapPanel x:Name="bgPalette" Width="204"/>
+                    <Button Style="{StaticResource MoreColorBtn}" HorizontalAlignment="Stretch"
+                            Margin="0,9,0,0" Click="MoreBgColor_Click">
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="12" Height="12">
+                                <Ellipse.Fill>
+                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                        <GradientStop Color="#E53935" Offset="0"/>
+                                        <GradientStop Color="#FDD835" Offset="0.25"/>
+                                        <GradientStop Color="#43A047" Offset="0.5"/>
+                                        <GradientStop Color="#1E88E5" Offset="0.75"/>
+                                        <GradientStop Color="#8E24AA" Offset="1"/>
+                                    </LinearGradientBrush>
+                                </Ellipse.Fill>
+                            </Ellipse>
+                            <TextBlock Text="更多颜色…" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </Popup>
+
         <!-- 提示条 -->
         <TextBlock x:Name="toast" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                    Margin="0,0,0,10" FontSize="11" Foreground="{DynamicResource AccentText}" Opacity="0"/>

@@ -356,7 +356,8 @@ namespace DailyNote
                 body = RenderMulti(m.Rule, m.Parts[0], m.Parts[1] + 1);
             else
                 body = Render(m.Rule, m.Parts[0] + 1);
-            string prefix = m.Indent + body + (m.Gap.Length > 0 ? m.Gap : " ");
+            // 间隔严格继承当前行：当前行编号后无空格，新行也不加空格，保证格式一致。
+            string prefix = m.Indent + body + m.Gap;
 
             var sb = new StringBuilder();
             sb.Append(fullText, 0, caret);
@@ -469,7 +470,8 @@ namespace DailyNote
             string body = m.Parts.Length >= 2
                 ? RenderMulti(m.Rule, m.Parts[0], m.Parts[1] + 1)
                 : Render(m.Rule, m.Parts[0] + 1);
-            prefix = m.Indent + body + (m.Gap.Length > 0 ? m.Gap : " ");
+            // 间隔严格继承当前行：避免自动生成的行与手打行格式不一致。
+            prefix = m.Indent + body + m.Gap;
             return true;
         }
 

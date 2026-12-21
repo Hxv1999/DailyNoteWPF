@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>每日速记</title>
+<link rel="icon" type="image/png" href="favicon.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,7 +12,8 @@
   <!-- 顶部标题栏 -->
   <header id="topbar">
     <div class="brand">
-      <span class="logo">📝</span>
+      <button id="sidebarToggle" class="icon-btn" title="展开/收起历史记录" aria-label="展开/收起历史记录">☰</button>
+      <img class="logo" src="favicon.png" alt="每日速记">
       <span class="title">每日速记</span>
     </div>
     <div class="top-actions">
@@ -33,16 +35,50 @@
         <span id="dateCount">0 篇</span>
       </div>
     </aside>
+    <div id="sidebarMask" class="sidebar-mask"></div>
 
     <!-- 编辑区 -->
     <section id="editor-wrap">
       <div class="editor-head">
         <div id="curDate" class="cur-date">—</div>
         <div class="editor-tools">
-          <button id="boldBtn" class="tbtn" title="加粗 (Ctrl+B)"><b>B</b></button>
           <button id="linkBtn" class="tbtn" title="插入链接">🔗</button>
           <button id="clearBtn" class="tbtn" title="清空当天内容">清空</button>
         </div>
+      </div>
+      <!-- 格式工具栏：另起一行，与 Windows 端一致 -->
+      <div class="fmt-bar" id="fmtBar">
+        <select id="fontFamily" class="fmt-select" title="字体">
+          <option value="">默认字体</option>
+          <option value="Microsoft YaHei, 微软雅黑, sans-serif">微软雅黑</option>
+          <option value="Microsoft YaHei UI, 微软雅黑, sans-serif">微软雅黑 UI</option>
+          <option value="SimSun, 宋体, serif">宋体</option>
+          <option value="SimHei, 黑体, sans-serif">黑体</option>
+          <option value="KaiTi, 楷体, serif">楷体</option>
+          <option value="FangSong, 仿宋, serif">仿宋</option>
+          <option value="Arial, sans-serif">Arial</option>
+          <option value="Times New Roman, serif">Times New Roman</option>
+          <option value="Verdana, sans-serif">Verdana</option>
+          <option value="Consolas, monospace">Consolas</option>
+          <option value="Courier New, monospace">Courier New</option>
+        </select>
+        <span class="fmt-sep"></span>
+        <button id="fontSizeDown" class="fmt-btn" title="缩小字号">A−</button>
+        <select id="fontSize" class="fmt-select fmt-size" title="字号">
+          <option value="12">12</option><option value="14">14</option>
+          <option value="16" selected>16</option><option value="18">18</option>
+          <option value="20">20</option><option value="22">22</option>
+          <option value="24">24</option><option value="28">28</option>
+          <option value="32">32</option><option value="36">36</option>
+          <option value="48">48</option><option value="72">72</option>
+        </select>
+        <button id="fontSizeUp" class="fmt-btn" title="放大字号">A+</button>
+        <span class="fmt-sep"></span>
+        <button id="boldBtn" class="fmt-btn" title="加粗 (Ctrl+B)"><b>B</b></button>
+        <button id="underlineBtn" class="fmt-btn" title="下划线 (Ctrl+U)"><u>U</u></button>
+        <span class="fmt-sep"></span>
+        <label class="fmt-color" title="字体颜色">A<input id="foreColor" type="color" value="#2b2b2b"></label>
+        <label class="fmt-color" title="背景颜色">🖍<input id="backColor" type="color" value="#fff2a8"></label>
       </div>
       <div id="editor" contenteditable="true" spellcheck="false"
            placeholder="开始记录… 回车自动编号，粘贴图片可直接插入"></div>
@@ -56,6 +92,9 @@
 
 <!-- 右键菜单 -->
 <div id="contextMenu" class="context-menu" style="display:none">
+  <div class="cm-item" data-act="undo">撤销</div>
+  <div class="cm-item" data-act="redo">重做</div>
+  <div class="cm-sep"></div>
   <div class="cm-item" data-act="bold">加粗</div>
   <div class="cm-item" data-act="continue">继续编号</div>
   <div class="cm-item" data-act="restart">重新开始编号</div>

@@ -117,6 +117,12 @@ namespace DailyNote
 
             Set("RootBg", new SolidColorBrush(rootColor));
             Set("BarBg", new SolidColorBrush(barColor));
+            // 格式工具栏底色：与主体（编辑区 RootBg）完全一致，避免出现一条突兀的白色/灰色带
+            Set("ToolBarBg", new SolidColorBrush(rootColor));
+            // 字体/字号框底色：不再用纯白，与主体保持接近，仅靠细边框区分模块
+            Set("ToolCtrlBg", acrylic
+                ? B(dark ? (byte)0x26 : (byte)0x86, "#FFFFFF")
+                : new SolidColorBrush(rootColor));
             Set("RootBorder", acrylic
                 ? B(dark ? (byte)0x55 : (byte)0x99, dark ? "#5A6472" : "#FFFFFF")
                 : new SolidColorBrush(C(paper[3])));
@@ -149,6 +155,9 @@ namespace DailyNote
             Set("CalAccent", acrylic ? new SolidColorBrush(SystemAccentColor()) : B(paper[1]));
             Set("AccentText", B(dark ? "#8FBBEE" : "#2B5D99"));
             Set("AccentSoftBg", B(dark ? "#2F4156" : "#EEF4FB"));
+            // 编辑区选中高亮：对比度明显高于 AccentSoftBg，选中文字反色，避免"看不到选中效果"
+            Set("SelBg", B(dark ? "#3E6FA3" : "#8FBCE8"));
+            Set("SelText", B(dark ? "#FFFFFF" : "#102A43"));
             Set("Track", B(dark ? "#3D4652" : "#E3E9F1"));
             Set("ThumbStroke", B(dark ? "#74A7E2" : "#3F6EA8"));
             Set("ThumbFill", B(dark ? "#74A7E2" : "#3F6EA8"));
@@ -157,6 +166,10 @@ namespace DailyNote
             Set("WarnBorder", B(dark ? "#5E5030" : "#F0DCA8"));
             Set("WarnText", B(dark ? "#D9BA6D" : "#9A7434"));
             Set("Divider", B(dark ? "#3D4652" : "#E6EBF1"));
+            // 右键菜单专用实色背景/文字：不加入下方亚克力缩放列表，保证任何主题下菜单都清晰可读
+            Set("MenuBg", B(dark ? "#232A33" : "#FFFFFF"));
+            Set("MenuBorder", B(dark ? "#55637A" : "#B8C6D8"));
+            Set("MenuText", B(dark ? "#F2F6FC" : "#18253A"));
             Set("ListBg", B(dark ? "#262C35" : "#F7F9FC"));
             Set("PreviewBg", B(dark ? "#262C35" : "#F7F9FC"));
             Set("BadgeBg", B(dark ? "#2E4636" : "#E8F2E8"));

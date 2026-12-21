@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Documents;
@@ -72,6 +73,108 @@ namespace DailyNote
             return Path.Combine(GetDataFolder(s), FileNameFor(date));
         }
 
+        /// <summary>同一天的 Web 版 JSON 镜像路径（与 .txt 同目录）。</summary>
+        private static string JsonPathFor(string txtPath)
+        {
+            return Path.Combine(Path.GetDirectoryName(txtPath),
+                Path.GetFileNameWithoutExtension(txtPath) + ".json");
+        }
+
+        // ===== 统一加密格式 .hx：魔数头 + XOR 混淆的 Base64 JSON，Windows / 飞牛共用同一密钥 =====
+        private const string HxMagic = "HXNOTE1";
+        private static readonly byte[] HxKey = Encoding.UTF8.GetBytes("DailyNote.HX.2026.hxnote.v1");
+
+        private static string HxPathFor(string txtPath)
+        {
+            return Path.Combine(Path.GetDirectoryName(txtPath),
+                Path.GetFileNameWithoutExtension(txtPath) + ".hx");
+        }
+
+        private static string HxEncode(string html, string text, string updated, string rich)
+        {
+            var obj = new Dictionary<string, string>
+            {
+                { "html", html ?? "" },
+                { "text", text ?? "" },
+                { "updated", updated ?? "" },
+                { "rich", rich ?? "" }
+            };
+            string json = JsonSerializer.Serialize(obj);
+            byte[] raw = new UTF8Encoding(false).GetBytes(json);
+            byte[] enc = new byte[raw.Length];
+            for (int i = 0; i < raw.Length; i++) enc[i] = (byte)(raw[i] ^ HxKey[i % HxKey.Length]);
+            return HxMagic + "\n" + Convert.ToBase64String(enc) + "\n";
+        }
+
+        /// <summary>读取 .hx 的 updated 时间戳（用于检测另一端是否改了同一天笔记）。</summary>
+        public static string HxUpdated(string txtPath)
+        {
+            var d = HxDecode(HxPathFor(txtPath));
+            return d != null && d.TryGetValue("updated", out var u) ? u : "";
+        }
+
+        private static Dictionary<string, string> HxDecode(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                string content = File.ReadAllText(path, Encoding.UTF8);
+                string[] lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                if (lines.Length < 2 || lines[0] != HxMagic) return null;
+                var sb = new StringBuilder();
+                for (int i = 1; i < lines.Length; i++) sb.Append(lines[i]);
+                byte[] enc = Convert.FromBase64String(sb.ToString());
+                byte[] raw = new byte[enc.Length];
+                for (int i = 0; i < enc.Length; i++) raw[i] = (byte)(enc[i] ^ HxKey[i % HxKey.Length]);
+                using var doc = JsonDocument.Parse(raw);
+                var dict = new Dictionary<string, string>();
+                foreach (var p in doc.RootElement.EnumerateObject())
+                    if (p.Value.ValueKind == JsonValueKind.String) dict[p.Name] = p.Value.GetString();
+                return dict;
+            }
+            catch { return null; }
+        }
+
+        /// <summary>迁移：把旧的 .txt/.json/.rich 包改名为 .hxbak 备份，之后只认 .hx。</summary>
+        private static void BackupLegacy(string txtPath)
+        {
+            foreach (string p in new[] { txtPath, JsonPathFor(txtPath), RichPathFor(txtPath) })
+            {
+                try
+                {
+                    if (!File.Exists(p)) continue;
+                    string bak = p + ".hxbak";
+                    if (File.Exists(bak)) File.Delete(bak);
+                    File.Move(p, bak);
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>读取 Web 版 JSON 的 text 字段；文件不存在或格式错误时返回 null。</summary>
+        private static string ReadJsonText(string jsonPath)
+        {
+            try
+            {
+                if (!File.Exists(jsonPath)) return null;
+                using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
+                if (doc.RootElement.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String)
+                    return t.GetString() ?? "";
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>纯文本转 Web 版可渲染的简单 HTML（每行一段）。</summary>
+        private static string MakeHtmlFromText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            var sb = new StringBuilder();
+            foreach (string line in text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n'))
+                sb.Append("<p>").Append(WebUtility.HtmlEncode(line)).Append("</p>");
+            return sb.ToString();
+        }
+
         /// <summary>列出所有「有内容」的日期文件（倒序，最近的在前）。空文件不算记录，不出现在切换列表里。</summary>
         public static List<DateTime> ListRecordedDates(Settings s)
         {
@@ -79,14 +182,29 @@ namespace DailyNote
             try
             {
                 string dir = GetDataFolder(s);
-                foreach (string path in Directory.EnumerateFiles(dir, "????-??-??.txt"))
+                var seen = new HashSet<string>();
+                foreach (string pattern in new[] { "????-??-??.hx", "????-??-??.txt", "????-??-??.json" })
                 {
-                    string name = Path.GetFileNameWithoutExtension(path);
-                    DateTime d;
-                    if (!DateTime.TryParseExact(name, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                            DateTimeStyles.None, out d)) continue;
-                    if (string.IsNullOrWhiteSpace(LoadText(path))) continue;
-                    result.Add(d);
+                    foreach (string path in Directory.EnumerateFiles(dir, pattern))
+                    {
+                        string name = Path.GetFileNameWithoutExtension(path);
+                        if (!seen.Add(name)) continue;
+                        DateTime d;
+                        if (!DateTime.TryParseExact(name, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                                DateTimeStyles.None, out d)) continue;
+                        string text;
+                        if (path.EndsWith(".hx", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var hd = HxDecode(path);
+                            text = hd != null && hd.TryGetValue("text", out var hxText) ? hxText : "";
+                        }
+                        else if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                            text = ReadJsonText(path) ?? "";
+                        else
+                            text = LoadText(path);
+                        if (string.IsNullOrWhiteSpace(text)) continue;
+                        result.Add(d);
+                    }
                 }
             }
             catch { }
@@ -101,6 +219,12 @@ namespace DailyNote
             {
                 if (!File.Exists(path))
                 {
+                    // .hx 是统一格式；存在就不再创建空 .txt（避免日期列表误判为空）。
+                    if (HxDecode(HxPathFor(path)) != null) return;
+                    // 兼容尚未迁移的旧版：Web 只写 .json 时不要创建空 .txt 覆盖它。
+                    string json = JsonPathFor(path);
+                    if (File.Exists(json) && !string.IsNullOrWhiteSpace(ReadJsonText(json)))
+                        return;
                     string legacy = Path.Combine(Dir, "data.txt");
                     if (string.IsNullOrWhiteSpace(s?.data_folder) && File.Exists(legacy))
                         File.Copy(legacy, path, false);
@@ -218,11 +342,96 @@ namespace DailyNote
                 Path.GetFileNameWithoutExtension(txtPath) + ".rich.xamlpkg");
         }
 
+        private static string NormalizeText(string s)
+        {
+            return (s ?? "").Replace("\r\n", "\n").Replace("\r", "\n").Trim();
+        }
+
         /// <summary>
-        /// 加载某天的富文本文档：优先读 .rich.xaml（含图片/超链接）；没有则从 .txt 纯文本生成。
+        /// 加载某天的富文本文档：优先读统一加密格式 .hx（含富文本包）；没有则兼容旧 txt/json。
         /// </summary>
         public static FlowDocument LoadDocument(string txtPath)
         {
+            // Windows 与飞牛共用同一个 .hx 文件，不再需要两套格式镜像。
+            var hxData = HxDecode(HxPathFor(txtPath));
+            if (hxData != null)
+            {
+                string hxText = hxData.TryGetValue("text", out var ht) ? ht : "";
+                string hxHtml = hxData.TryGetValue("html", out var hh) ? hh : "";
+                string richB64 = hxData.TryGetValue("rich", out var rb) ? rb : "";
+                // html 含图片时优先用它还原：图片以 base64 内嵌，两端都写同一载体，html 始终最新。
+                // 不再比较正文文本：图片段落的纯文本占位符两端不一致，比较会误判导致丢图。
+                bool htmlHasImage = hxHtml.IndexOf("<img", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (htmlHasImage)
+                {
+                    try
+                    {
+                        var htmlDoc = RichText.FromHtml(hxHtml);
+                        if (htmlDoc != null && htmlDoc.Blocks.Count > 0) return htmlDoc;
+                    }
+                    catch { }
+                }
+                // 兼容旧数据：html 没有图片时回退到 rich 富文本包（文字一致才用，避免旧图盖新正文）。
+                if (!string.IsNullOrEmpty(richB64))
+                {
+                    try
+                    {
+                        var richDoc = RichText.LoadPackage(Convert.FromBase64String(richB64));
+                        if (richDoc != null && richDoc.Blocks.Count > 0)
+                        {
+                            bool richHasImage = RichText.HasRichContent(richDoc);
+                            bool textMatches = NormalizeText(RichText.GetText(richDoc)) == NormalizeText(hxText);
+                            // 旧数据迁移：图片原来只在 rich（WPF 私有包）里，飞牛端看不到。
+                            // 只要 rich 含图且 html 无图就回写一次（不强制文字全等：图片段落的
+                            // \uFFFC 占位在两端 text 里可能不一致），飞牛刷新即可看到。
+                            if (!htmlHasImage && richHasImage)
+                            {
+                                try
+                                {
+                                    string newHtml = RichText.ToHtml(richDoc);
+                                    // text 用不含图片的纯文本行重建，避免 rich 包里的旧空行被带进来
+                                    string newText = RichText.GetText(richDoc)
+                                        .Replace("\uFFFC", "").Replace("\r\n", "\n");
+                                    string newUpdated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+                                    File.WriteAllText(HxPathFor(txtPath),
+                                        HxEncode(newHtml, newText, newUpdated, richB64), new UTF8Encoding(false));
+                                }
+                                catch { }
+                                return richDoc;
+                            }
+                            if (textMatches) return richDoc;
+                        }
+                    }
+                    catch { }
+                }
+                if (!string.IsNullOrEmpty(hxHtml))
+                {
+                    try
+                    {
+                        var htmlDoc = RichText.FromHtml(hxHtml);
+                        if (htmlDoc != null && htmlDoc.Blocks.Count > 0) return htmlDoc;
+                    }
+                    catch { }
+                }
+                var fromHx = new FlowDocument();
+                RichText.SetPlainText(fromHx, hxText);
+                return fromHx;
+            }
+
+            // 未迁移的旧数据兼容：共享目录里 Windows 写 .txt、Web 写 .json，谁更新用谁。
+            string json = JsonPathFor(txtPath);
+            if (File.Exists(json) &&
+                (!File.Exists(txtPath) || File.GetLastWriteTimeUtc(json) > File.GetLastWriteTimeUtc(txtPath)))
+            {
+                string jt = ReadJsonText(json);
+                if (jt != null)
+                {
+                    var fromJson = new FlowDocument();
+                    RichText.SetPlainText(fromJson, jt);
+                    if (fromJson.Blocks.Count > 0) return fromJson;
+                }
+            }
+
             string rich = RichPathFor(txtPath);
             try
             {
@@ -239,26 +448,25 @@ namespace DailyNote
         }
 
         /// <summary>
-        /// 保存某天的富文本文档：始终写 .txt 纯文本镜像（兼容旧版/外部打开）；
-        /// 若含图片/超链接则另存 .rich.xaml，并在不含富内容时清理旧文件。
+        /// 保存某天笔记：只写统一加密格式 .hx（正文 + 富文本包一起封装），
+        /// 旧的 .txt/.json/.rich 自动改名为 .hxbak 备份，之后两端都只认 .hx。
         /// </summary>
         public static void SaveDocument(string txtPath, FlowDocument doc)
         {
             if (doc == null) return;
             try
             {
-                SaveText(txtPath, RichText.GetText(doc));
-                string rich = RichPathFor(txtPath);
-                if (RichText.HasRichContent(doc))
-                {
-                    byte[] pkg = RichText.SavePackage(doc);
-                    if (pkg != null && pkg.Length > 0)
-                        File.WriteAllBytes(rich, pkg);
-                }
-                else if (File.Exists(rich))
-                {
-                    File.Delete(rich);
-                }
+                string text = RichText.GetText(doc);
+                // 图片/富文本统一以 base64 data URI 写进 html 字段，两端都从 html 还原。
+                string html = RichText.ToHtml(doc);
+                // 不再写 rich：图片已在 html 里，再写一份 WPF 私有包会让文件体积翻倍且两端不同步。
+                string richB64 = "";
+                string dir = Path.GetDirectoryName(txtPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                string updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+                File.WriteAllText(HxPathFor(txtPath),
+                    HxEncode(html, text, updated, richB64), new UTF8Encoding(false));
+                BackupLegacy(txtPath);
             }
             catch { }
         }
