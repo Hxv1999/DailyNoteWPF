@@ -28,6 +28,8 @@ namespace DailyNote
     {
         public const string DefaultApi = "https://api.github.com/repos/Hxv1999/DailyNoteWPF/releases";
         public const string DefaultPage = "https://github.com/Hxv1999/DailyNoteWPF/releases";
+        // 界面展示用版本号（可带后缀，如 1.0.3-02）；比较版本仍用 AssemblyVersion。
+        public const string DisplayVersion = "1.0.3-02";
 
         private static bool checking;
         private static readonly object Gate = new object();
@@ -124,6 +126,9 @@ namespace DailyNote
 
             foreach (var el in arr)
             {
+                // 跳过预发布/草稿版本，避免被更旧的标记误导为「有新版本」
+                if (el.TryGetProperty("prerelease", out var pre) && pre.ValueKind == JsonValueKind.True) continue;
+                if (el.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) continue;
                 var item = new ReleaseItem();
                 if (el.TryGetProperty("tag_name", out var t) && t.ValueKind == JsonValueKind.String)
                     item.Tag = t.GetString() ?? "";

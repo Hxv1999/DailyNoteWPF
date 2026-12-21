@@ -71,8 +71,7 @@ namespace DailyNote
             dayTimer.Start();
 
             Ui.UseCustomCaption(this, 42, true);
-            var v = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-            verBtn.Content = "v" + v.Major + "." + v.Minor + "." + v.Build;
+            verBtn.Content = "v" + UpdateService.DisplayVersion;
             ApplyTheme();
         }
 
@@ -251,8 +250,13 @@ namespace DailyNote
             {
                 // 合成期间 ↑/↓ 是输入法在选候选词，放行交还输入法。
                 if (imeComposing || e.Handled) return;
-                if (Keyboard.Modifiers == ModifierKeys.None && MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1))
+                if (Keyboard.Modifiers == ModifierKeys.None)
+                {
+                    // 已在首行按↑或末行按↓时，MoveCaretLogicalLine 返回 false。
+                    // 此时必须吞掉按键：否则 RichTextBox 默认行为会把光标跳到行头/行尾。
+                    MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1);
                     e.Handled = true;
+                }
                 return;
             }
 

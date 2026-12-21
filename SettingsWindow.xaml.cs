@@ -82,8 +82,7 @@ namespace DailyNote
             InitRules();
             SyncPage();
 
-            var v = UpdateService.CurrentVersion();
-            aboutVersion.Text = "版本 " + v.Major + "." + v.Minor + "." + v.Build + " · WPF";
+            aboutVersion.Text = "版本 " + UpdateService.DisplayVersion + " · WPF";
             loading = false;
         }
 
@@ -496,14 +495,14 @@ namespace DailyNote
             {
                 var latest = UpdateService.Items[0];
                 downloadUrl = latest.SetupUrl;
-                updateStatus.Text = "发现新版本 " + latest.Tag + "，当前版本 v" + UpdateService.ShortVersion()
+                updateStatus.Text = "发现新版本 " + latest.Tag + "，当前版本 v" + UpdateService.DisplayVersion
                                     + "。可下载安装。";
                 updateLinkText.Text = "下载更新";
             }
             else
             {
                 downloadUrl = null;
-                updateStatus.Text = "已是最新版本（v" + UpdateService.ShortVersion() + "）";
+                updateStatus.Text = "已是最新版本（v" + UpdateService.DisplayVersion + "）";
                 updateLinkText.Text = "前往 Releases 页面";
             }
         }

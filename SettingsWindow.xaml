@@ -579,12 +579,15 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.4 本次更新" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.3-02 本次更新" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 修复回车不生成编号：中文输入法上屏后回车被误拦截，现已恢复自动编号"
+                                        <TextBlock Text="· 修复：在第一行按↑、末行按↓时光标不再跳到行头/行尾，保持在原位置"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 保留 v1.0.3 全部功能：图片粘贴、超链接、右键继续/重新开始编号、主题化右键菜单"
+                                        <TextBlock Text="· 修复回车不生成编号：中文输入法上屏后回车被误拦截，现已恢复自动编号"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 保留图片粘贴、超链接、右键继续/重新开始编号、主题化右键菜单"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
