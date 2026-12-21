@@ -56,7 +56,7 @@ dotnet build -c Release
 # 自包含单文件发布（内置运行时，可独立运行）
 dotnet publish -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
-  -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish_v100
+  -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish_v102
 
 # 制作安装包（需安装 Inno Setup 6，编译 setup.iss）
 ISCC.exe setup.iss
