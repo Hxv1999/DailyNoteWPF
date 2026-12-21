@@ -102,6 +102,24 @@
       </div>
 
       <div class="set-section">
+        <h3>数据目录</h3>
+        <p class="set-tip">笔记存放目录（NAS 上的绝对路径）。留空表示用默认目录。切换后电脑端同步到同一目录即可双向同步。</p>
+        <div class="set-row">
+          <label>当前目录</label>
+          <span id="curDataDir" class="set-static">默认目录</span>
+        </div>
+        <div class="set-row">
+          <label>已有目录</label>
+          <select id="dirSelect"><option value="">（默认目录）</option></select>
+        </div>
+        <div class="set-row">
+          <label>自定义路径</label>
+          <input id="dataDirInput" type="text" placeholder="/vol1/1000/每日速记" autocomplete="off">
+        </div>
+        <button id="applyDataDir" class="mini-btn">应用数据目录</button>
+      </div>
+
+      <div class="set-section">
         <h3>关于</h3>
         <p class="set-tip">每日速记 Web 版 · 数据保存在 NAS 本地，不上传云端。<br>
         作者：少年如故 · 仓库：github.com/Hxv1999/DailyNoteWPF</p>

@@ -7,11 +7,15 @@
 
 API:
   GET  /api/dates          列出所有有内容的日期
-  GET  /api/note?date=...  读取某天笔记 {html, text}
+  GET  /api/note?date=...  读取某天笔记 {html, text, updated}
   POST /api/note           保存 {date, html, text}
   POST /api/settings       保存设置 JSON
   GET  /api/settings       读取设置
   GET  /api/health         健康检查
+  GET  /api/data-dir       查询当前笔记数据目录与可选目录
+  POST /api/data-dir       切换笔记数据目录 {path}
+  GET  /api/sync/notes     批量导出全部笔记（供桌面端下载）
+  POST /api/sync/notes     批量导入笔记（供桌面端上传，按 updated 合并）
 """
 import os
 import json
@@ -21,11 +25,12 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-DATA_DIR = os.environ.get("NOTE_DATA_DIR", "/data")
-os.makedirs(DATA_DIR, exist_ok=True)
+# ROOT_DIR 是配置根目录（settings.json 固定放这里，切换数据目录不会丢设置）
+ROOT_DIR = os.environ.get("NOTE_DATA_DIR", "/data")
+os.makedirs(ROOT_DIR, exist_ok=True)
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
-SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
+SETTINGS_FILE = os.path.join(ROOT_DIR, "settings.json")
 
 MIME = {
     ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
@@ -38,6 +43,7 @@ _lock = threading.Lock()
 DEFAULT_SETTINGS = {
     "theme": "light",           # light / dark / system
     "paper_color": "经典",
+    "data_dir": "",             # 笔记存放目录；为空表示用 ROOT_DIR（容器挂载的 /data）
     "rules": [
         {"name": "数字点", "template": "{n}.", "start": 1, "enabled": True},
         {"name": "数字顿号", "template": "{n}、", "start": 1, "enabled": True},
@@ -50,8 +56,35 @@ DEFAULT_SETTINGS = {
 }
 
 
+def data_dir():
+    """当前笔记数据目录：settings.data_dir 优先，否则用挂载根目录。"""
+    s = read_json(SETTINGS_FILE, {}) or {}
+    p = s.get("data_dir") if isinstance(s, dict) else ""
+    if isinstance(p, str) and p.strip():
+        p = os.path.abspath(p)
+        try:
+            os.makedirs(p, exist_ok=True)
+            return p
+        except Exception:
+            pass
+    return ROOT_DIR
+
+
 def note_path(date):
-    return os.path.join(DATA_DIR, date + ".json")
+    return os.path.join(data_dir(), date + ".json")
+
+
+def available_dirs():
+    """列出 ROOT_DIR 下已有的子目录，供设置页快速选择。"""
+    dirs = []
+    try:
+        for name in sorted(os.listdir(ROOT_DIR)):
+            fp = os.path.join(ROOT_DIR, name)
+            if os.path.isdir(fp) and not name.startswith("."):
+                dirs.append(fp)
+    except Exception:
+        pass
+    return dirs
 
 
 def read_json(path, default):
@@ -80,11 +113,12 @@ def load_settings():
 
 def list_dates():
     dates = []
-    for name in os.listdir(DATA_DIR):
+    current = data_dir()
+    for name in os.listdir(current):
         m = re.match(r"^(\d{4}-\d{2}-\d{2})\.json$", name)
         if not m:
             continue
-        data = read_json(os.path.join(DATA_DIR, name), {})
+        data = read_json(os.path.join(current, name), {})
         text = data.get("text", "")
         if text and text.strip():
             dates.append(m.group(1))
@@ -124,7 +158,36 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.3-04"})
+            return self._send(200, {"ok": True, "version": "1.0.3-05"})
+
+        if path == "/api/data-dir":
+            s = load_settings()
+            return self._send(200, {
+                "current": data_dir(),
+                "root": ROOT_DIR,
+                "path": s.get("data_dir", ""),
+                "dirs": available_dirs(),
+            })
+
+        if path == "/api/sync/notes":
+            # 批量导出全部笔记（含 updated），供桌面端下载/智能同步比较
+            notes = []
+            try:
+                for name in os.listdir(data_dir()):
+                    m = re.match(r"^(\d{4}-\d{2}-\d{2})\.json$", name)
+                    if not m:
+                        continue
+                    d = read_json(os.path.join(data_dir(), name), {})
+                    notes.append({
+                        "date": m.group(1),
+                        "html": d.get("html", ""),
+                        "text": d.get("text", ""),
+                        "updated": d.get("updated", ""),
+                    })
+            except Exception:
+                pass
+            notes.sort(key=lambda x: x["date"], reverse=True)
+            return self._send(200, {"notes": notes})
 
         if path == "/api/dates":
             return self._send(200, {"dates": list_dates()})
@@ -134,7 +197,11 @@ class Handler(BaseHTTPRequestHandler):
             if not DATE_RE.match(date):
                 return self._send(400, {"error": "invalid date"})
             data = read_json(note_path(date), {"html": "", "text": ""})
-            return self._send(200, {"html": data.get("html", ""), "text": data.get("text", "")})
+            return self._send(200, {
+                "html": data.get("html", ""),
+                "text": data.get("text", ""),
+                "updated": data.get("updated", ""),
+            })
 
         if path == "/api/settings":
             return self._send(200, load_settings())
@@ -179,6 +246,53 @@ class Handler(BaseHTTPRequestHandler):
                 write_json(SETTINGS_FILE, merged)
             return self._send(200, {"ok": True})
 
+        if path == "/api/data-dir":
+            p = body.get("path", "")
+            if not isinstance(p, str):
+                return self._send(400, {"error": "invalid path"})
+            p = p.strip()
+            if p:
+                if not os.path.isabs(p):
+                    return self._send(400, {"error": "path must be absolute"})
+                try:
+                    os.makedirs(p, exist_ok=True)
+                except Exception as ex:
+                    return self._send(400, {"error": "cannot create: " + str(ex)})
+            s = load_settings()
+            s["data_dir"] = p
+            with _lock:
+                write_json(SETTINGS_FILE, s)
+            return self._send(200, {"ok": True, "current": data_dir()})
+
+        if path == "/api/sync/notes":
+            # 批量导入：按 updated 时间戳比较，只接受比服务端更新的版本（避免旧数据覆盖新数据）
+            notes = body.get("notes", [])
+            if not isinstance(notes, list):
+                return self._send(400, {"error": "invalid notes"})
+            accepted = 0
+            skipped = 0
+            with _lock:
+                for item in notes:
+                    if not isinstance(item, dict):
+                        continue
+                    date = item.get("date", "")
+                    if not DATE_RE.match(date):
+                        continue
+                    incoming = str(item.get("updated", "") or "")
+                    fp = note_path(date)
+                    old = read_json(fp, {})
+                    if incoming and old.get("updated") and incoming <= str(old.get("updated")):
+                        skipped += 1
+                        continue
+                    obj = {
+                        "html": item.get("html", ""),
+                        "text": item.get("text", ""),
+                        "updated": incoming or datetime.now().isoformat(timespec="seconds"),
+                    }
+                    write_json(fp, obj)
+                    accepted += 1
+            return self._send(200, {"ok": True, "accepted": accepted, "skipped": skipped})
+
         return self._send(404, {"error": "not found"})
 
 
@@ -186,7 +300,7 @@ def main():
     port = int(os.environ.get("NOTE_PORT", "8765"))
     host = os.environ.get("NOTE_HOST", "0.0.0.0")
     server = ThreadingHTTPServer((host, port), Handler)
-    print("每日速记 Web 版已启动: http://%s:%d  数据目录: %s" % (host, port, DATA_DIR), flush=True)
+    print("每日速记 Web 版已启动: http://%s:%d  数据目录: %s" % (host, port, data_dir()), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

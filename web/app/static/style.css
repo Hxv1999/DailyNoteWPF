@@ -174,6 +174,11 @@ select {
   border-radius: 7px; padding: 6px 10px; font-size: 12.5px;
 }
 .set-tip { font-size: 11.5px; color: var(--muted); line-height: 1.7; margin: 0 0 12px; }
+.set-static { font-size: 11.5px; color: var(--text2); max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dataDirInput {
+  background: var(--card); color: var(--text); border: 1px solid var(--border);
+  border-radius: 7px; padding: 6px 10px; font-size: 12px; width: 62%;
+}
 .rules-list { margin-bottom: 10px; }
 .rule-row {
   display: flex; align-items: center; gap: 8px; margin-bottom: 8px;

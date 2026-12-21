@@ -359,12 +359,38 @@
   }
 
   // ---------- 设置 ----------
+  function loadDataDir() {
+    api('/api/data-dir').then(function (d) {
+      $('curDataDir').textContent = d.current || '默认目录';
+      $('curDataDir').title = d.current || '';
+      $('dataDirInput').value = d.path || '';
+      var sel = $('dirSelect');
+      sel.innerHTML = '<option value="">（默认目录）</option>';
+      (d.dirs || []).forEach(function (dir) {
+        var opt = document.createElement('option');
+        opt.value = dir; opt.textContent = dir;
+        if (dir === d.current) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    });
+  }
   function openSettings() {
     renderRules();
+    loadDataDir();
     applyTheme();
     $('settingsPanel').style.display = 'flex';
   }
   function closeSettings() { $('settingsPanel').style.display = 'none'; }
+  function applyDataDir() {
+    var p = $('dataDirInput').value.trim();
+    post('/api/data-dir', { path: p }).then(function (r) {
+      if (!r || !r.ok) { toast('切换失败：' + ((r && r.error) || '未知错误')); return; }
+      toast('已切换数据目录');
+      loadDataDir();
+      state.dates = [];
+      loadDates();
+    }).catch(function (e) { toast('切换失败：' + e.message); });
+  }
   function renderRules() {
     var wrap = $('rulesList');
     wrap.innerHTML = '';
@@ -446,6 +472,8 @@
     $('settingsBtn').addEventListener('click', openSettings);
     $('closeSettings').addEventListener('click', closeSettings);
     $('saveSettings').addEventListener('click', saveSettings);
+    $('applyDataDir').addEventListener('click', applyDataDir);
+    $('dirSelect').addEventListener('change', function () { $('dataDirInput').value = this.value; });
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
       b.addEventListener('click', function () {
         document.querySelectorAll('#themeSeg button').forEach(function (x) { x.classList.remove('active'); });

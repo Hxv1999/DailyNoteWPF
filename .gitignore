@@ -24,3 +24,7 @@ visual_test/
 !使用说明.txt
 settings.json
 .caret.json
+
+# fpk 打包产物与自动同步的代码副本
+*.fpk
+web/fpk/app/server/

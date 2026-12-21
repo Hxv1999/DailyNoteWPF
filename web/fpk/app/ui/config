@@ -1,0 +1,15 @@
+{
+  ".url": {
+    "dailynote.Application": {
+      "title": "每日速记",
+      "desc": "每日速记 —— 像笔记本一样记录每一天",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "",
+      "port": "8765",
+      "url": "/",
+      "allUsers": true,
+      "noDisplay": false
+    }
+  }
+}
