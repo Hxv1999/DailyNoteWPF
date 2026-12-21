@@ -579,21 +579,12 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.3 本次更新" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.4 本次更新" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 笔记支持粘贴图片，随每日文件一同保存，重开后仍在"
+                                        <TextBlock Text="· 修复回车不生成编号：中文输入法上屏后回车被误拦截，现已恢复自动编号"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 网址、邮箱自动识别为超链接，点击即可跳转；右键可取消超链接"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 右键新增「继续编号」「重新开始编号」，像 Word 一样从当前行接续或重开序列"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 优化右键菜单样式，主题化圆角卡片更清晰"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 关于页移除「下载安装包」入口，统一从检查更新获取版本"
+                                        <TextBlock Text="· 保留 v1.0.3 全部功能：图片粘贴、超链接、右键继续/重新开始编号、主题化右键菜单"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>

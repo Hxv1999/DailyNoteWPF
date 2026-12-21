@@ -243,15 +243,24 @@ namespace DailyNote
 
         private void NoteBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
+            // IME 正在处理的按键（拼音、确认候选词）一律放行，绝不拦截或改写文本，
+            // 否则会破坏 IME 内部状态导致闪退。
             if (e.Key == Key.ImeProcessed) return;
-            if (imeComposing || e.Handled) return;
 
             if (e.Key == Key.Up || e.Key == Key.Down)
             {
+                // 合成期间 ↑/↓ 是输入法在选候选词，放行交还输入法。
+                if (imeComposing || e.Handled) return;
                 if (Keyboard.Modifiers == ModifierKeys.None && MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1))
                     e.Handled = true;
                 return;
             }
+
+            // 注意：回车路径不检查 imeComposing。
+            // 中文输入法上屏后 TextInput 事件可能晚于回车到达，若此处检查 imeComposing
+            // 会把正常回车吞掉，导致「回车不生成编号」。Key.ImeProcessed 已在上面放行，
+            // 合成期间的回车不会走到这里。
+            if (e.Handled) return;
 
             if (e.Key != Key.Return || Keyboard.Modifiers == ModifierKeys.Shift) return;
 
