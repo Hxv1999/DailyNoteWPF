@@ -2,7 +2,7 @@
 
 一款轻量便签工具，像笔记本一样每天自动打开当天的记录，支持 Word 式自动编号。提供 **Windows 桌面版**（原生亚克力）与 **Web 版**（可部署到飞牛 NAS，浏览器多端访问）。
 
-![版本](https://img.shields.io/badge/version-v1.0.3-04-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011%20%2F%20Web-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
+![版本](https://img.shields.io/badge/version-v1.0.3-05-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011%20%2F%20%E9%A3%9E%E7%89%9B%20NAS-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
 
 ## 功能特性
 
@@ -32,15 +32,26 @@
 
 也可下载 Release 中的绿色版 exe 直接运行（无需安装）。
 
-### Web 版（飞牛 NAS / Docker）
+### 飞牛 NAS 版（原生应用 .fpk，推荐）
 
-Release 中的 `DailyNoteWPF-Web-fnos-<版本>.zip` 是 Web 版部署包，可部署到飞牛 NAS 或其他支持 Docker 的环境，用浏览器在手机 / 电脑 / 平板访问。
+Release 中的 `DailyNoteWPF-fnos-<版本>.fpk` 是飞牛原生应用包，装完在飞牛桌面有图标，点击直接打开，不依赖 Docker、不拉镜像（使用系统自带 Python3 运行）。
+
+1. 下载 `.fpk` 安装包。
+2. 飞牛后台 → 应用中心 → 设置 → 手动安装应用，选择 `.fpk`。
+3. 提示「来源未知」时选继续安装（未签名应用，正常提示）。
+4. 装完在飞牛桌面打开「每日速记」，浏览器访问 `http://NAS的IP:8765`。
+
+> 飞牛 fpk 内部版本为纯三段数字（如 1.0.5），对应项目版本 v1.0.3-05（飞牛要求该格式）。
+
+### Web 版（Docker / Compose，备用）
+
+Release 中的 `DailyNoteWPF-fnos-docker-<版本>.zip` 是 Docker 部署包，适合已习惯用 Docker 的用户。
 
 1. 下载部署包，解压后整个文件夹上传到 NAS（如 `/vol1/1000/每日速记/`）。
 2. 飞牛后台 → Docker → Compose → 新建项目，选择该文件夹，部署。
 3. 浏览器访问 `http://NAS的IP:8765`。
 
-详见部署包内的 `部署说明.md`，或仓库 `web/部署说明.md`。Web 版数据保存在 NAS 本地，与桌面版数据相互独立。
+详见 `web/部署说明.md`。飞牛版数据保存在 NAS 本地，与桌面版数据相互独立；设置里可切换数据目录，方便统一管理与备份。
 
 ## 快速上手
 
@@ -53,7 +64,7 @@ Release 中的 `DailyNoteWPF-Web-fnos-<版本>.zip` 是 Web 版部署包，可�
 7. 编辑区按 ↑ / ↓ 按逻辑行跳到上一行 / 下一行（自动换行的长行算一条）。
 8. 在写好的编号条目上右键，可「继续编号」或「重新开始编号」；右键点击链接可「取消超链接」。
 9. 直接 Ctrl+V 粘贴截图即可插入图片。
-10. 点标题栏 `v1.0.3-04` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。
+10. 点标题栏 `v1.0.3-04` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。（飞牛 Web 版标题栏版本显示为 v1.0.3-05）
 
 完整说明见 [使用说明.txt](使用说明.txt)。
 
