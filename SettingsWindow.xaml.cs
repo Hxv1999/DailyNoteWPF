@@ -476,9 +476,10 @@ namespace DailyNote
             if (UpdateService.Error != null)
             {
                 string err = UpdateService.Error;
-                if (err.Contains("403")) err = "GitHub API 访问受限，请稍后再试";
+                if (err.Contains("403")) err = "GitHub 更新源暂时无法访问（可能触发访问频率限制），请稍后再试";
                 else if (err.Contains("404")) err = "更新源仓库不存在或暂无发布版本";
                 updateStatus.Text = "检查失败：" + err;
+                // 没有任何缓存时，链接仍指向 Releases 页面，用户可手动查看下载
                 changelogList.ItemsSource = null;
                 downloadUrl = null;
                 updateLinkText.Text = "前往 Releases 页面";
@@ -504,6 +505,22 @@ namespace DailyNote
                 downloadUrl = null;
                 updateStatus.Text = "已是最新版本（v" + UpdateService.DisplayVersion + "）";
                 updateLinkText.Text = "前往 Releases 页面";
+            }
+
+            // 网络失败、回退缓存时给出温和提示，保留更新日志与手动下载入口
+            if (UpdateService.FromCache)
+            {
+                string hint = "更新源暂时无法连接，显示上次检查结果（" + UpdateService.CachedAt + "）";
+                if (UpdateService.HasNew && UpdateService.Items.Count > 0)
+                    hint += "：发现新版本 " + UpdateService.Items[0].Tag + "，可点下方链接下载";
+                else
+                    hint += "：上次检查已是最新版本";
+                updateStatus.Text = hint + "；如需最新信息请稍后重试或前往 Releases 页面。";
+                if (string.IsNullOrEmpty(downloadUrl))
+                {
+                    downloadUrl = null;
+                    updateLinkText.Text = "前往 Releases 页面";
+                }
             }
         }
 

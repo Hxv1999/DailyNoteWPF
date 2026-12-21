@@ -29,7 +29,7 @@ namespace DailyNote
         public const string DefaultApi = "https://api.github.com/repos/Hxv1999/DailyNoteWPF/releases";
         public const string DefaultPage = "https://github.com/Hxv1999/DailyNoteWPF/releases";
         // 界面展示用版本号（可带后缀，如 1.0.3-02）；比较版本仍用 AssemblyVersion。
-        public const string DisplayVersion = "1.0.3-03";
+        public const string DisplayVersion = "1.0.3-04";
 
         private static bool checking;
         private static readonly object Gate = new object();
@@ -38,8 +38,36 @@ namespace DailyNote
         public static string Error { get; private set; }
         public static bool HasNew { get; private set; }
         public static bool Checked { get; private set; }
+        // 网络失败时回退到本地缓存：结果来自上次成功检查
+        public static bool FromCache { get; private set; }
+        public static string CachedAt { get; private set; } = "";
 
         public static string UiPath { get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui.json"); } }
+        private static string CachePath
+        {
+            get
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "DailyNoteWPF");
+                return Path.Combine(dir, "update_cache.json");
+            }
+        }
+
+        private class CachedRelease
+        {
+            public string tag { get; set; } = "";
+            public string name { get; set; } = "";
+            public string body { get; set; } = "";
+            public string pageUrl { get; set; } = "";
+            public string setupUrl { get; set; } = "";
+            public string published { get; set; } = "";
+        }
+        private class CacheRoot
+        {
+            public string checkedAt { get; set; } = "";
+            public List<CachedRelease> items { get; set; } = new List<CachedRelease>();
+        }
 
         public static string ApiUrl()
         {
@@ -164,6 +192,12 @@ namespace DailyNote
                 list.Add(item);
             }
 
+            return FinalizeList(list);
+        }
+
+        /// <summary>排序、标记当前/最新版本，并计算是否有新版本。在线解析与缓存恢复共用。</summary>
+        private static List<ReleaseItem> FinalizeList(List<ReleaseItem> list)
+        {
             list = list.OrderByDescending(x => x.Ver != null).ThenByDescending(x => x.Ver).ToList();
             Version cur = Normalize(CurrentVersion());
             HasNew = list.Count > 0 && list[0].Ver != null && list[0].Ver > cur;
@@ -173,6 +207,64 @@ namespace DailyNote
                 else if (list[i].Ver == cur) list[i].Badge = "当前版本";
             }
             return list;
+        }
+
+        /// <summary>把成功的检查结果缓存到本地，供网络失败时回退。</summary>
+        private static void SaveCache(List<ReleaseItem> list)
+        {
+            try
+            {
+                var root = new CacheRoot { checkedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm") };
+                foreach (var it in list)
+                {
+                    root.items.Add(new CachedRelease
+                    {
+                        tag = it.Tag, name = it.Name, body = it.Body,
+                        pageUrl = it.PageUrl, setupUrl = it.SetupUrl,
+                        published = it.Published.ToString("o")
+                    });
+                }
+                string dir = Path.GetDirectoryName(CachePath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(CachePath, JsonSerializer.Serialize(root), new System.Text.UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        /// <summary>从本地缓存恢复上次成功的检查结果；成功返回 true。</summary>
+        private static bool LoadCache()
+        {
+            try
+            {
+                if (!File.Exists(CachePath)) return false;
+                using var doc = JsonDocument.Parse(File.ReadAllText(CachePath));
+                var r = doc.RootElement;
+                if (!r.TryGetProperty("items", out var arr) || arr.ValueKind != JsonValueKind.Array) return false;
+                var list = new List<ReleaseItem>();
+                foreach (var el in arr.EnumerateArray())
+                {
+                    var it = new ReleaseItem();
+                    if (el.TryGetProperty("tag", out var t) && t.ValueKind == JsonValueKind.String) it.Tag = t.GetString() ?? "";
+                    if (el.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String) it.Name = n.GetString() ?? "";
+                    if (el.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String) it.Body = b.GetString() ?? "";
+                    if (el.TryGetProperty("pageUrl", out var p) && p.ValueKind == JsonValueKind.String) it.PageUrl = p.GetString() ?? "";
+                    if (el.TryGetProperty("setupUrl", out var s) && s.ValueKind == JsonValueKind.String) it.SetupUrl = s.GetString() ?? "";
+                    if (el.TryGetProperty("published", out var pub) && pub.ValueKind == JsonValueKind.String)
+                    {
+                        DateTime dt;
+                        if (DateTime.TryParse(pub.GetString(), out dt)) it.Published = dt;
+                    }
+                    it.Ver = ParseVersion(it.Tag);
+                    list.Add(it);
+                }
+                if (list.Count == 0) return false;
+                Items = FinalizeList(list);
+                CachedAt = r.TryGetProperty("checkedAt", out var ca) && ca.ValueKind == JsonValueKind.String
+                    ? ca.GetString() : "";
+                FromCache = true;
+                return true;
+            }
+            catch { return false; }
         }
 
         public static void Check(Action done)
@@ -195,12 +287,26 @@ namespace DailyNote
                     var list = Parse(json);
                     lock (Gate)
                     {
-                        Items = list; Error = null; Checked = true;
+                        Items = list; Error = null; Checked = true; FromCache = false;
                     }
+                    SaveCache(list);
                 }
                 catch (Exception ex)
                 {
-                    lock (Gate) { Error = ex.Message; Checked = true; }
+                    lock (Gate)
+                    {
+                        Checked = true;
+                        // 网络失败时回退到上次成功的结果，不显示红色失败
+                        if (!LoadCache())
+                        {
+                            Error = ex.Message;
+                            FromCache = false;
+                        }
+                        else
+                        {
+                            Error = null;
+                        }
+                    }
                 }
                 finally
                 {

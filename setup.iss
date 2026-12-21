@@ -1,5 +1,5 @@
 ﻿#define MyAppName "每日速记"
-#define MyAppVersion "1.0.3-03"
+#define MyAppVersion "1.0.3-04"
 #define MyAppPublisher "少年如故"
 #define MyAppURL "https://github.com/Hxv1999/DailyNoteWPF"
 #define MyAppExeName "每日速记.exe"
@@ -20,7 +20,7 @@ DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
 AllowNoIcons=yes
 OutputDir=installer
-OutputBaseFilename=每日速记_1.0.3-03_安装包
+OutputBaseFilename=每日速记_1.0.3-04_安装包
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -39,7 +39,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "quicklaunch"; Description: "创建「开始」菜单快捷方式"; GroupDescription: "附加任务:"
 
 [Files]
-Source: "publish_v103_03\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "publish_v103_04\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ui.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 
