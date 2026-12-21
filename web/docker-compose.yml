@@ -1,0 +1,16 @@
+services:
+  dailynote:
+    image: dailynote-web:1.0.3-04
+    build: .
+    container_name: dailynote
+    restart: unless-stopped
+    ports:
+      # 左边是飞牛 NAS 上访问的端口，右边是容器内固定端口
+      - "8765:8765"
+    environment:
+      - NOTE_DATA_DIR=/data
+      - NOTE_PORT=8765
+      - TZ=Asia/Shanghai
+    volumes:
+      # 左边改成你飞牛上想存放笔记的目录（需先建好）
+      - ./data:/data

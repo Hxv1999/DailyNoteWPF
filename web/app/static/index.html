@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>每日速记</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- 顶部标题栏 -->
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo">📝</span>
+      <span class="title">每日速记</span>
+    </div>
+    <div class="top-actions">
+      <button id="themeBtn" class="tbtn" title="切换深浅主题">🌙</button>
+      <button id="settingsBtn" class="tbtn" title="设置">⚙ 设置</button>
+      <span id="saveState" class="save-state">已保存</span>
+    </div>
+  </header>
+
+  <div id="main">
+    <!-- 左侧日期列表 -->
+    <aside id="sidebar">
+      <div class="side-head">
+        <span>历史记录</span>
+        <button id="newBtn" class="mini-btn" title="新建今天">＋ 今天</button>
+      </div>
+      <div id="dateList" class="date-list"></div>
+      <div class="side-foot">
+        <span id="dateCount">0 篇</span>
+      </div>
+    </aside>
+
+    <!-- 编辑区 -->
+    <section id="editor-wrap">
+      <div class="editor-head">
+        <div id="curDate" class="cur-date">—</div>
+        <div class="editor-tools">
+          <button id="boldBtn" class="tbtn" title="加粗 (Ctrl+B)"><b>B</b></button>
+          <button id="linkBtn" class="tbtn" title="插入链接">🔗</button>
+          <button id="clearBtn" class="tbtn" title="清空当天内容">清空</button>
+        </div>
+      </div>
+      <div id="editor" contenteditable="true" spellcheck="false"
+           placeholder="开始记录… 回车自动编号，粘贴图片可直接插入"></div>
+      <div class="editor-foot">
+        <span id="charCount">0 字</span>
+        <span class="hint">右键可「继续编号 / 重新开始编号 / 取消超链接」</span>
+      </div>
+    </section>
+  </div>
+</div>
+
+<!-- 右键菜单 -->
+<div id="contextMenu" class="context-menu" style="display:none">
+  <div class="cm-item" data-act="bold">加粗</div>
+  <div class="cm-item" data-act="continue">继续编号</div>
+  <div class="cm-item" data-act="restart">重新开始编号</div>
+  <div class="cm-sep"></div>
+  <div class="cm-item" data-act="unlink">取消超链接</div>
+  <div class="cm-item" data-act="copy">复制</div>
+  <div class="cm-item" data-act="paste">粘贴</div>
+</div>
+
+<!-- 设置面板 -->
+<div id="settingsPanel" class="modal" style="display:none">
+  <div class="modal-mask"></div>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>设置</h2>
+      <button id="closeSettings" class="tbtn">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="set-section">
+        <h3>外观</h3>
+        <div class="set-row">
+          <label>配色模式</label>
+          <div class="seg" id="themeSeg">
+            <button data-v="light">浅色</button>
+            <button data-v="dark">深色</button>
+            <button data-v="system">跟随系统</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <label>纸张配色</label>
+          <select id="paperColor">
+            <option>经典</option><option>奶油白</option><option>米杏色</option>
+            <option>樱花粉</option><option>薄荷绿</option><option>雾霾蓝</option>
+            <option>薰衣草</option><option>浅灰纸</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="set-section">
+        <h3>编号规则</h3>
+        <p class="set-tip">多套规则同时启用，写哪种格式就自动延续哪种。{n}数字 {A}大写字母 {a}小写字母 {C}中文数字 {O}圈号。</p>
+        <div id="rulesList" class="rules-list"></div>
+        <button id="addRuleBtn" class="mini-btn">＋ 新增规则</button>
+      </div>
+
+      <div class="set-section">
+        <h3>关于</h3>
+        <p class="set-tip">每日速记 Web 版 · 数据保存在 NAS 本地，不上传云端。<br>
+        作者：少年如故 · 仓库：github.com/Hxv1999/DailyNoteWPF</p>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button id="saveSettings" class="primary-btn">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<!-- 确认对话框 -->
+<div id="confirmPanel" class="modal" style="display:none">
+  <div class="modal-mask"></div>
+  <div class="modal-card small">
+    <div class="modal-body"><p id="confirmMsg" class="confirm-msg"></p></div>
+    <div class="modal-foot">
+      <button id="confirmCancel" class="mini-btn">取消</button>
+      <button id="confirmOk" class="primary-btn">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast" style="display:none"></div>
+
+<script src="autonumber.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
