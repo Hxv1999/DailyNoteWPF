@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Windows.Documents;
 
 namespace DailyNote
 {
@@ -207,6 +208,57 @@ namespace DailyNote
                 string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 File.WriteAllText(path, text, new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        private static string RichPathFor(string txtPath)
+        {
+            return Path.Combine(Path.GetDirectoryName(txtPath),
+                Path.GetFileNameWithoutExtension(txtPath) + ".rich.xamlpkg");
+        }
+
+        /// <summary>
+        /// 加载某天的富文本文档：优先读 .rich.xaml（含图片/超链接）；没有则从 .txt 纯文本生成。
+        /// </summary>
+        public static FlowDocument LoadDocument(string txtPath)
+        {
+            string rich = RichPathFor(txtPath);
+            try
+            {
+                if (File.Exists(rich))
+                {
+                    var doc = RichText.LoadPackage(File.ReadAllBytes(rich));
+                    if (doc != null && doc.Blocks.Count > 0) return doc;
+                }
+            }
+            catch { }
+            var plain = new FlowDocument();
+            RichText.SetPlainText(plain, LoadText(txtPath));
+            return plain;
+        }
+
+        /// <summary>
+        /// 保存某天的富文本文档：始终写 .txt 纯文本镜像（兼容旧版/外部打开）；
+        /// 若含图片/超链接则另存 .rich.xaml，并在不含富内容时清理旧文件。
+        /// </summary>
+        public static void SaveDocument(string txtPath, FlowDocument doc)
+        {
+            if (doc == null) return;
+            try
+            {
+                SaveText(txtPath, RichText.GetText(doc));
+                string rich = RichPathFor(txtPath);
+                if (RichText.HasRichContent(doc))
+                {
+                    byte[] pkg = RichText.SavePackage(doc);
+                    if (pkg != null && pkg.Length > 0)
+                        File.WriteAllBytes(rich, pkg);
+                }
+                else if (File.Exists(rich))
+                {
+                    File.Delete(rich);
+                }
             }
             catch { }
         }

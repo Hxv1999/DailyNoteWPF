@@ -391,24 +391,26 @@ namespace DailyNote
         public static string RenumberAll(string text, List<NumberRule> rules)
         {
             if (string.IsNullOrEmpty(text)) return text;
-            rules = NormalizeRules(rules);
             string[] lines = text.Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
+            return string.Join("\n", RenumberLines(lines, rules));
+        }
 
+        /// <summary>逐行重排版本：富文本场景每个段落当作一行，返回新的行数组（行数不变）。</summary>
+        public static string[] RenumberLines(string[] lines, List<NumberRule> rules)
+        {
+            if (lines == null || lines.Length == 0) return lines;
+            rules = NormalizeRules(rules);
             var counters = new Dictionary<string, int>(); // 模板 -> 当前序号（0 起）
-            // 因空行/文字行而与本规则上一条编号行断开的模板；只影响「另起一段」判定，不重置计数
             var interrupted = new HashSet<string>();
-            var sb = new StringBuilder();
+            var outLines = new string[lines.Length];
 
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i];
-                if (i > 0) sb.Append('\n');
-
                 if (string.IsNullOrWhiteSpace(line))
                 {
-                    // 空行隔断「相邻」关系，但不重置计数（保留跨段落续写能力）
                     foreach (var r in rules) interrupted.Add(r.template);
-                    sb.Append(line);
+                    outLines[i] = line;
                     continue;
                 }
 
@@ -417,12 +419,9 @@ namespace DailyNote
                 {
                     string key = m.Rule.template;
                     bool isMulti = m.Parts.Length >= 2;
-                    // 多级规则重排时 parent 固定为 start、child 从 1 起，故起始值看 child
                     int startValue = isMulti ? 1 : m.Rule.start;
                     int value = isMulti ? m.Parts[1] : m.Parts[0];
                     bool followsNumber = counters.ContainsKey(key) && !interrupted.Contains(key);
-
-                    // 与上一编号行隔了空行或文字，且手写的是起始编号 -> 另起一段，从起始值重新计数
                     int order = (!followsNumber && value == startValue)
                         ? 0
                         : (counters.ContainsKey(key) ? counters[key] + 1 : 0);
@@ -432,19 +431,89 @@ namespace DailyNote
                         ? RenderMulti(m.Rule, m.Rule.start, order + 1)
                         : Render(m.Rule, m.Rule.start + order);
                     string content = line.Substring(m.NumberEnd + m.Gap.Length);
-                    sb.Append(m.Indent);
-                    sb.Append(body);
-                    sb.Append(m.Gap);
-                    sb.Append(content);
+                    outLines[i] = m.Indent + body + m.Gap + content;
                 }
                 else
                 {
-                    // 普通文字行不打断编号：保留各规则的计数，实现跨段落「续写」
                     foreach (var r in rules) interrupted.Add(r.template);
-                    sb.Append(line);
+                    outLines[i] = line;
                 }
             }
-            return sb.ToString();
+            return outLines;
+        }
+
+        /// <summary>取一行开头的编号前缀长度（含缩进、编号后缀与间隔），用于清除/替换编号。</summary>
+        public static int LeadingNumberLength(string line, List<NumberRule> rules)
+        {
+            rules = NormalizeRules(rules);
+            LineMatch m;
+            return TryMatchLine(line, rules, out m) ? m.NumberEnd + m.Gap.Length : 0;
+        }
+
+        /// <summary>回车时：根据光标前的行内容算出下一行的编号前缀。exitList 表示当前是空编号行、应退出列表。</summary>
+        public static bool TryGetNextPrefix(string beforeCaretInLine, List<NumberRule> rules,
+            out string prefix, out bool exitList)
+        {
+            prefix = "";
+            exitList = false;
+            rules = NormalizeRules(rules);
+            if (rules.Count == 0) return false;
+            LineMatch m;
+            if (!TryMatchLine(beforeCaretInLine, rules, out m)) return false;
+            string contentAfterNumber = beforeCaretInLine.Substring(m.NumberEnd + m.Gap.Length);
+            if (string.IsNullOrWhiteSpace(contentAfterNumber))
+            {
+                exitList = true;
+                return true;
+            }
+            string body = m.Parts.Length >= 2
+                ? RenderMulti(m.Rule, m.Parts[0], m.Parts[1] + 1)
+                : Render(m.Rule, m.Parts[0] + 1);
+            prefix = m.Indent + body + (m.Gap.Length > 0 ? m.Gap : " ");
+            return true;
+        }
+
+        /// <summary>
+        /// Word 式「继续编号 / 重新开始编号」：从指定行起，对该行命中的规则重新编号。
+        /// restart=true 从该规则的 start 开始；restart=false 接续该行之前最近的同规则编号 +1。
+        /// 只改写编号前缀，正文（含图片/超链接占位符）原样保留。
+        /// </summary>
+        public static string[] SetNumberAt(string[] lines, List<NumberRule> rules, int index, bool restart)
+        {
+            if (lines == null || index < 0 || index >= lines.Length) return lines;
+            rules = NormalizeRules(rules);
+            var res = (string[])lines.Clone();
+            LineMatch first;
+            if (!TryMatchLine(lines[index], rules, out first)) return res;
+            string key = first.Rule.template;
+
+            int next;
+            if (restart)
+                next = first.Rule.start;
+            else
+            {
+                int last = 0;
+                for (int j = 0; j < index; j++)
+                {
+                    LineMatch mm;
+                    if (TryMatchLine(lines[j], rules, out mm) && mm.Rule.template == key)
+                        last = mm.Parts.Length >= 2 ? mm.Parts[1] : mm.Parts[0];
+                }
+                next = last + 1;
+            }
+
+            for (int i = index; i < res.Length; i++)
+            {
+                LineMatch mm;
+                if (!TryMatchLine(lines[i], rules, out mm) || mm.Rule.template != key) continue;
+                string body = mm.Parts.Length >= 2
+                    ? RenderMulti(mm.Rule, mm.Parts[0], next)
+                    : Render(mm.Rule, next);
+                int contentStart = mm.NumberEnd + mm.Gap.Length;
+                res[i] = mm.Indent + body + mm.Gap + lines[i].Substring(contentStart);
+                next++;
+            }
+            return res;
         }
 
         /// <summary>给设置界面用的单条规则示例预览。</summary>

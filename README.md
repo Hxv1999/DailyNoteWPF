@@ -2,7 +2,7 @@
 
 一款 Windows 桌面便签工具，像笔记本一样每天自动打开当天的文本文件，支持 Word 式自动编号、原生亚克力透明外观与深色模式。
 
-![版本](https://img.shields.io/badge/version-v1.0.2-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
+![版本](https://img.shields.io/badge/version-v1.0.3-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
 
 ## 功能特性
 
@@ -12,6 +12,10 @@
 - **丰富的编号格式**：支持 `{n}` 数字、`{A}/{a}` 字母、`{C}` 中文数字、`{O}` 圈号及 `{n}.{n}` 多级编号，模板可自定义前后缀。规则可单独启用/停用。
 - **编号续写与重开**：普通文字行不打断计数，跨段落可继续延续同一编号序列；隔了空行或文字后手写起始编号（如 `1.`）则另起一段重新从 1 开始。
 - **空编号取消**：自动生成的编号未输入内容时再次回车，编号自动去掉并变空行（Word 式退出列表）。
+- **右键继续/重开编号**：在任意条目上右键，选「继续编号」接上之前序号，或「重新开始编号」从当前行按规则起始值重新编号，后续自动顺延。
+- **图片粘贴**：可直接把截图/图片粘贴进笔记，随每日文件保存，重开后仍在（自动缩放，最大 400×300）。
+- **超链接**：网址、邮箱自动识别为可点击链接，点一下用系统浏览器/邮件客户端打开；右键点击链接可选「取消超链接」还原为纯文字。
+- **主题化右键菜单**：圆角卡片式右键菜单，跟随浅色/深色主题。
 - **双外观 + 三种配色**：类纸效果（8 种纸色）/ Win11 原生亚克力透明，均支持浅色、深色、跟随系统。
 - **透明度 0%~100%**：整个界面（含卡片、导航栏）随透明度联动，实时预览所见即所得。
 - **最小化到系统托盘**：可开关，开启后最小化到右下角托盘，双击恢复。
@@ -37,7 +41,9 @@
 5. Shift+回车为普通换行（不新增编号）。
 6. 点标题栏日期（如 `12-19 ▾`）打开月历，点高亮日期切换、用 ‹ / › 翻月；「回到今日」随时返回当天。
 7. 编辑区按 ↑ / ↓ 按逻辑行跳到上一行 / 下一行（自动换行的长行算一条）。
-7. 点标题栏 `v1.0.2` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。
+8. 在写好的编号条目上右键，可「继续编号」或「重新开始编号」；右键点击链接可「取消超链接」。
+9. 直接 Ctrl+V 粘贴截图即可插入图片。
+10. 点标题栏 `v1.0.3` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 编号维护规则。
 
 完整说明见 [使用说明.txt](使用说明.txt)。
 
@@ -56,7 +62,7 @@ dotnet build -c Release
 # 自包含单文件发布（内置运行时，可独立运行）
 dotnet publish -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
-  -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish_v102
+  -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish_v103
 
 # 制作安装包（需安装 Inno Setup 6，编译 setup.iss）
 ISCC.exe setup.iss
@@ -64,15 +70,16 @@ ISCC.exe setup.iss
 
 ## 数据文件
 
-程序目录下按天生成 `yyyy-MM-dd.txt`；`.caret.json` 记录光标位置；`settings.json` 保存全部配置（外观、透明度、规则启用状态等）。可在设置的「存储」页自定义数据文件夹。
+程序目录下按天生成 `yyyy-MM-dd.txt`（纯文本镜像，始终可复制/检索）；含图片或超链接时另有同名 `.rich.xamlpkg` 保存富文本。`.caret.json` 记录光标位置；`settings.json` 保存全部配置（外观、透明度、规则启用状态等）。可在设置的「存储」页自定义数据文件夹。旧版本纯文本笔记自动兼容。
 
 ## 项目结构
 
 | 文件 | 说明 |
 |------|------|
-| `MainWindow.xaml / .cs` | 主窗口、每日文件、自动保存、托盘 |
+| `MainWindow.xaml / .cs` | 主窗口、富文本编辑、每日文件、自动保存、托盘 |
+| `RichText.cs` | 富文本辅助：图片粘贴、超链接、编号前缀替换、XamlPackage 读写 |
 | `SettingsWindow.xaml / .cs` | 分类设置界面（外观/存储/编号/关于） |
-| `AutoNumber.cs` | Word 式多规则编号引擎 |
+| `AutoNumber.cs` | Word 式多规则编号引擎（含继续/重开编号） |
 | `Theme.cs` / `Ui.cs` | 深浅主题与 Win11 原生亚克力 |
 | `Store.cs` | 配置读写与每日文件管理 |
 | `UpdateService.cs` | GitHub Releases 更新检查 |

@@ -579,21 +579,21 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.2 本次更新" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.3 本次更新" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 切换日期窗口的日期高亮色跟随主题：类纸模式取纸张配色，透明模式取系统强调色"
+                                        <TextBlock Text="· 笔记支持粘贴图片，随每日文件一同保存，重开后仍在"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 纸张配色「经典米黄」更名为「经典」，旧设置自动兼容"
+                                        <TextBlock Text="· 网址、邮箱自动识别为超链接，点击即可跳转；右键可取消超链接"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 修复设置页内容区的焦点虚线框"
+                                        <TextBlock Text="· 右键新增「继续编号」「重新开始编号」，像 Word 一样从当前行接续或重开序列"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 更新日志修正：仅最新版标「最新」，每条日志提供独立下载入口，清理无效提示"
+                                        <TextBlock Text="· 优化右键菜单样式，主题化圆角卡片更清晰"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 统一最小化与关闭按钮的尺寸，外观更一致"
+                                        <TextBlock Text="· 关于页移除「下载安装包」入口，统一从检查更新获取版本"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
@@ -678,14 +678,6 @@
                                                                 <TextBlock Text="{Binding Badge}" FontSize="9" Foreground="{DynamicResource BadgeText}"/>
                                                             </Border>
                                                         </StackPanel>
-                                                        <!-- 每条日志都提供安装地址，便于直接下载 -->
-                                                        <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center"
-                                                                   Visibility="{Binding SetupUrl, Converter={StaticResource EmptyToCollapse}}">
-                                                            <Hyperlink NavigateUri="{Binding SetupUrl}" RequestNavigate="Link_RequestNavigate"
-                                                                       ToolTip="在浏览器中下载安装包">
-                                                                <TextBlock Text="下载安装包" FontSize="10.5"/>
-                                                            </Hyperlink>
-                                                        </TextBlock>
                                                     </Grid>
                                                     <TextBlock Text="{Binding Body}" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                                Margin="0,5,0,0" TextWrapping="Wrap"/>

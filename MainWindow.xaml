@@ -54,17 +54,38 @@
                     </Grid>
                 </Border>
 
-                <!-- 笔记本编辑区 -->
-                <TextBox x:Name="noteBox" Grid.Row="1"
-                         AcceptsReturn="True" TextWrapping="Wrap"
-                         Background="Transparent" BorderThickness="0"
-                         Foreground="{DynamicResource NoteText}"
-                         CaretBrush="{DynamicResource NoteText}"
-                         FontSize="14" Padding="18,14,18,14"
-                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                         FocusVisualStyle="{x:Null}"
-                         PreviewKeyDown="NoteBox_PreviewKeyDown"
-                         TextChanged="NoteBox_TextChanged"/>
+                <!-- 笔记本编辑区（富文本：图片 / 超链接） -->
+                <RichTextBox x:Name="noteBox" Grid.Row="1"
+                             AcceptsReturn="True"
+                             Background="Transparent" BorderThickness="0"
+                             Foreground="{DynamicResource NoteText}"
+                             CaretBrush="{DynamicResource NoteText}"
+                             SelectionBrush="{DynamicResource AccentSoftBg}"
+                             FontSize="14" Padding="18,14,18,14"
+                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                             FocusVisualStyle="{x:Null}"
+                             PreviewKeyDown="NoteBox_PreviewKeyDown"
+                             TextChanged="NoteBox_TextChanged"
+                             ContextMenuOpening="NoteBox_ContextMenuOpening">
+                    <RichTextBox.ContextMenu>
+                        <ContextMenu x:Name="noteMenu" Style="{StaticResource NoteContextMenu}">
+                            <MenuItem Header="撤销" Command="ApplicationCommands.Undo"/>
+                            <MenuItem Header="重做" Command="ApplicationCommands.Redo"/>
+                            <Separator Style="{StaticResource NoteMenuSeparator}"/>
+                            <MenuItem Header="剪切" Command="ApplicationCommands.Cut"/>
+                            <MenuItem Header="复制" Command="ApplicationCommands.Copy"/>
+                            <MenuItem Header="粘贴" Command="ApplicationCommands.Paste"/>
+                            <MenuItem Header="全选" Command="ApplicationCommands.SelectAll"/>
+                            <Separator Style="{StaticResource NoteMenuSeparator}"/>
+                            <MenuItem x:Name="menuContinue" Header="继续编号" Click="MenuContinue_Click"
+                                      ToolTip="接续上方同格式编号"/>
+                            <MenuItem x:Name="menuRestart" Header="重新开始编号" Click="MenuRestart_Click"
+                                      ToolTip="从起始数字重新编号"/>
+                            <Separator Style="{StaticResource NoteMenuSeparator}"/>
+                            <MenuItem x:Name="menuRemoveLink" Header="取消超链接" Click="MenuRemoveLink_Click"/>
+                        </ContextMenu>
+                    </RichTextBox.ContextMenu>
+                </RichTextBox>
             </Grid>
         </Border>
         <!-- 提示条 -->

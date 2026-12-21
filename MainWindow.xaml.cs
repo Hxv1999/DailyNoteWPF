@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 namespace DailyNote
@@ -15,6 +18,7 @@ namespace DailyNote
         private Store.Settings cfg;
         private DispatcherTimer saveTimer;
         private DispatcherTimer dayTimer;
+        private DispatcherTimer linkTimer;
         private bool pinned = true;
         private bool loadingFile;
         private bool suppressSync;
@@ -24,6 +28,7 @@ namespace DailyNote
         private DateTime currentDate;
         private DateTime lastSystemDay = DateTime.Today;
         private System.Windows.Forms.NotifyIcon trayIcon;
+        private Hyperlink rightClickedLink;
 
         // 单实例激活消息（第二实例发来后由主窗口恢复显示，包括从托盘恢复）
         public const int WM_RESTORE = 0x0400 + 120;
@@ -31,11 +36,14 @@ namespace DailyNote
         public MainWindow()
         {
             InitializeComponent();
-            // 跟踪输入法的拼音/候选词合成状态：合成期间绝不干预按键、也不改写文本，
+            // 输入法合成状态：合成期间绝不干预按键、也不改写文档，
             // 否则会破坏 IME 内部状态，触发原生层访问冲突（0xc0000005）闪退。
             TextCompositionManager.AddTextInputStartHandler(noteBox, NoteBox_ImeStart);
             TextCompositionManager.AddTextInputUpdateHandler(noteBox, NoteBox_ImeUpdate);
             TextCompositionManager.AddTextInputHandler(noteBox, NoteBox_ImeEnd);
+            DataObject.AddPastingHandler(noteBox, NoteBox_Pasting);
+            AddHandler(Hyperlink.ClickEvent, new RoutedEventHandler(NoteBox_LinkClick));
+
             cfg = Store.Load();
             ShowInTaskbar = true;
             InitTray();
@@ -44,17 +52,17 @@ namespace DailyNote
             Loaded += MainWindow_Loaded;
             Closing += MainWindow_Closing;
 
-            // saveTimer 必须先建好：下面给 noteBox.Text 赋值会触发 TextChanged
+            // saveTimer 必须先建好：下面给 noteBox 赋值会触发 TextChanged
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
             saveTimer.Tick += (s, e) => SaveCurrent();
+            linkTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
+            linkTimer.Tick += (s, e) => { linkTimer.Stop(); AutoLinkWholeDocument(); };
 
             OpenToday(false);
 
             dayTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
             dayTimer.Tick += (s, e) =>
             {
-                // 跨天时只在「正跟着今天看」的情况下自动切到新的一天；
-                // 若用户正在翻历史日期，保持不动，不被强行切走。
                 if (DateTime.Today == lastSystemDay) return;
                 DateTime previous = lastSystemDay;
                 lastSystemDay = DateTime.Today;
@@ -69,10 +77,7 @@ namespace DailyNote
         }
 
         // ---------- 每日文件 / 日期切换 ----------
-        private void OpenToday(bool notify)
-        {
-            OpenDate(DateTime.Today, notify);
-        }
+        private void OpenToday(bool notify) { OpenDate(DateTime.Today, notify); }
 
         /// <summary>打开指定日期的笔记；内容与光标都按各自的日期文件独立保存。</summary>
         private void OpenDate(DateTime date, bool notify)
@@ -85,12 +90,11 @@ namespace DailyNote
             if (currentDate == DateTime.Today) Store.EnsureTodayFile(cfg, currentFile);
 
             loadingFile = true;
-            noteBox.Text = Store.LoadText(currentFile);
+            noteBox.Document = Store.LoadDocument(currentFile);
             int caret = Store.LoadCaret(cfg, currentKey);
-            noteBox.CaretIndex = Math.Max(0, Math.Min(caret, noteBox.Text.Length));
-            noteBox.ScrollToLine(noteBox.GetLineIndexFromCharacterIndex(noteBox.CaretIndex));
+            noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
             loadingFile = false;
-            lastText = noteBox.Text;
+            lastText = RichText.GetText(noteBox.Document);
             saveTimer.Stop();
 
             if (dateBtn != null)
@@ -116,8 +120,8 @@ namespace DailyNote
         {
             saveTimer.Stop();
             if (loadingFile || currentFile == null) return;
-            Store.SaveText(currentFile, noteBox.Text);
-            Store.SaveCaret(cfg, currentKey, noteBox.CaretIndex);
+            Store.SaveDocument(currentFile, noteBox.Document);
+            Store.SaveCaret(cfg, currentKey, RichText.GetOffset(noteBox.Document, noteBox.CaretPosition));
         }
 
         private void MainWindow_SourceInitialized(object sender, EventArgs e)
@@ -137,6 +141,7 @@ namespace DailyNote
         {
             SaveCurrent();
             dayTimer?.Stop();
+            linkTimer?.Stop();
             if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
         }
 
@@ -146,7 +151,6 @@ namespace DailyNote
             try
             {
                 trayIcon = new System.Windows.Forms.NotifyIcon();
-                // app.ico 作为 WPF 资源嵌入，从资源流读取图标
                 var info = Application.GetResourceStream(new Uri("pack://application:,,,/app.ico"));
                 if (info != null)
                 {
@@ -196,7 +200,6 @@ namespace DailyNote
                     : (Brush)Application.Current.Resources["TextMuted"];
         }
 
-        /// <summary>供设置窗口实时预览：临时用给定配置刷新外观，不改主配置。</summary>
         public void PreviewTheme(Store.Settings preview)
         {
             var saved = cfg;
@@ -205,7 +208,6 @@ namespace DailyNote
             cfg = saved;
         }
 
-        /// <summary>系统主题变化时自动刷新「跟随系统」模式。</summary>
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
             const int WM_SETTINGCHANGE = 0x001A;
@@ -233,8 +235,7 @@ namespace DailyNote
             return IntPtr.Zero;
         }
 
-        // ---------- 编辑区按键 ----------
-        // 输入法合成状态：拼音输入 / 候选词选择期间为 true。
+        // ---------- 编辑区：输入法 / 按键 ----------
         private bool imeComposing;
         private void NoteBox_ImeStart(object sender, TextCompositionEventArgs e) { imeComposing = true; }
         private void NoteBox_ImeUpdate(object sender, TextCompositionEventArgs e) { imeComposing = true; }
@@ -242,17 +243,11 @@ namespace DailyNote
 
         private void NoteBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // IME 正在处理的按键（如拼音、确认候选词）一律放行，绝不拦截或改写文本，
-            // 否则会破坏 IME 内部状态导致原生层访问冲突闪退。
             if (e.Key == Key.ImeProcessed) return;
+            if (imeComposing || e.Handled) return;
 
-            // 上下方向键：按「逻辑行」（换行符分隔）跳到上一行 / 下一行，尽量保持列位置。
-            // TextBox 默认按视觉行移动，自动换行时一条记录会被拆成多行，跳行不符合直觉。
             if (e.Key == Key.Up || e.Key == Key.Down)
             {
-                // 合成期间 ↑/↓ 是输入法在选候选词，放行交还给输入法，绝不拦截（否则会闪退）。
-                if (imeComposing || e.Handled) return;
-                // 带 Shift/Ctrl/Alt 时保留系统默认行为（选择、段落导航等）
                 if (Keyboard.Modifiers == ModifierKeys.None && MoveCaretLogicalLine(e.Key == Key.Up ? -1 : 1))
                     e.Handled = true;
                 return;
@@ -260,54 +255,53 @@ namespace DailyNote
 
             if (e.Key != Key.Return || Keyboard.Modifiers == ModifierKeys.Shift) return;
 
-            string newText;
-            int newCaret;
-            if (!AutoNumber.TryHandleEnter(noteBox.Text, noteBox.CaretIndex, cfg.number_rules, out newText, out newCaret)) return;
+            Paragraph para = noteBox.CaretPosition.Paragraph;
+            if (para == null) return;
+            string lineText = new TextRange(para.ContentStart, para.ContentEnd).Text;
+            string prefix; bool exitList;
+            if (!AutoNumber.TryGetNextPrefix(lineText, cfg.number_rules, out prefix, out exitList)) return;
 
-            noteBox.Text = newText;
-            noteBox.CaretIndex = newCaret;
-            noteBox.ScrollToLine(noteBox.GetLineIndexFromCharacterIndex(noteBox.CaretIndex));
-            e.Handled = true;
-        }
-
-        /// <summary>把光标移到上/下一条逻辑行（以 \n 分隔），列位置尽量不变；到边界时返回 false 走默认行为。</summary>
-        private bool MoveCaretLogicalLine(int direction)
-        {
-            string text = noteBox.Text;
-            int caret = noteBox.CaretIndex;
-
-            int lineStart = caret == 0 ? 0 : text.LastIndexOf('\n', caret - 1) + 1;
-            int column = caret - lineStart;
-
-            int target;
-            if (direction < 0)
+            if (exitList)
             {
-                if (lineStart == 0) return false;                 // 已在第一行
-                int prevEnd = lineStart - 1;                      // 上一行的换行符位置
-                int prevStart = prevEnd > 0 ? text.LastIndexOf('\n', prevEnd - 1) + 1 : 0;
-                target = Math.Min(prevStart + column, prevEnd);
+                // 当前是空编号行 -> 清除编号，退出列表（Word 行为）
+                int len = AutoNumber.LeadingNumberLength(lineText, cfg.number_rules);
+                RichText.ReplaceLeading(para, len, "");
+                noteBox.CaretPosition = para.ContentStart;
             }
             else
             {
-                int nextBreak = text.IndexOf('\n', caret);
-                if (nextBreak < 0) return false;                  // 已在最后一行
-                int nextStart = nextBreak + 1;
-                int nextEnd = text.IndexOf('\n', nextStart);
-                if (nextEnd < 0) nextEnd = text.Length;
-                target = Math.Min(nextStart + column, nextEnd);
+                Paragraph next = RichText.InsertParagraphAfter(noteBox.Document, para, prefix);
+                noteBox.CaretPosition = next.ContentEnd;
             }
+            e.Handled = true;
+        }
 
-            noteBox.CaretIndex = target;
-            noteBox.ScrollToLine(noteBox.GetLineIndexFromCharacterIndex(target));
+        /// <summary>光标移到上/下一条逻辑行（段落），列位置尽量不变。</summary>
+        private bool MoveCaretLogicalLine(int direction)
+        {
+            Paragraph cur = noteBox.CaretPosition.Paragraph;
+            var paras = RichText.Paragraphs(noteBox.Document);
+            int idx = paras.IndexOf(cur);
+            if (idx < 0) return false;
+            int target = idx + direction;
+            if (target < 0 || target >= paras.Count) return false;
+
+            int col = RichText.GetOffset(noteBox.Document, noteBox.CaretPosition)
+                      - RichText.GetOffset(noteBox.Document, cur.ContentStart);
+            Paragraph dest = paras[target];
+            noteBox.CaretPosition = RichText.GetPosition(noteBox.Document,
+                RichText.GetOffset(noteBox.Document, dest.ContentStart) + col);
             return true;
         }
 
+        /// <summary>删除操作后对全文逐段重排编号（Word 行为），只改前缀、保留图片/超链接。</summary>
         private void NoteBox_TextChanged(object sender, TextChangedEventArgs e)
         {
-            if (loadingFile) return;
+            // InitializeComponent 期间给 RichTextBox 设 Document 也会触发本事件，
+            // 此时 cfg/saveTimer 尚未初始化，直接返回，避免空引用。
+            if (loadingFile || saveTimer == null || cfg == null || noteBox.Document == null) return;
+            string now = RichText.GetText(noteBox.Document);
 
-            string now = noteBox.Text;
-            // 输入法合成期间绝不改写 Text/Caret：拼音候选阶段改写文本会破坏 IME 状态导致原生崩溃。
             if (imeComposing)
             {
                 lastText = now;
@@ -315,29 +309,162 @@ namespace DailyNote
                 saveTimer.Start();
                 return;
             }
-            // 删除操作后做一次全文连续重排（Word 行为）；打字时不触发以免干扰输入。
+
             if (!suppressSync && now.Length < lastText.Length)
             {
-                string fixedText = AutoNumber.RenumberAll(now, cfg.number_rules);
-                if (fixedText != now)
-                {
-                    int caret = noteBox.CaretIndex;
-                    suppressSync = true;
-                    noteBox.Text = fixedText;
-                    // 重排可能改变前缀长度，尽量把光标维持在原来的字符附近
-                    noteBox.CaretIndex = Math.Min(caret, fixedText.Length);
-                    suppressSync = false;
-                    now = fixedText;
-                }
+                ApplyRenumberAll();
+                now = RichText.GetText(noteBox.Document);
             }
             lastText = now;
 
             saveTimer.Stop();
             saveTimer.Start();
+            linkTimer.Stop();
+            linkTimer.Start();
+        }
+
+        private void ApplyRenumberAll()
+        {
+            string[] lines = RichText.GetLines(noteBox.Document);
+            string[] newLines = AutoNumber.RenumberLines(lines, cfg.number_rules);
+            bool changed = false;
+            for (int i = 0; i < lines.Length; i++)
+                if (lines[i] != newLines[i]) { changed = true; break; }
+            if (!changed) return;
+
+            int caret = RichText.GetOffset(noteBox.Document, noteBox.CaretPosition);
+            suppressSync = true;
+            var paras = RichText.Paragraphs(noteBox.Document);
+            for (int i = 0; i < paras.Count && i < newLines.Length; i++)
+                RichText.ApplyLineDelta(paras[i], lines[i], newLines[i]);
+            noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
+            suppressSync = false;
+            lastText = RichText.GetText(noteBox.Document);
+        }
+
+        /// <summary>把行数组的新编号写回各段落前缀。</summary>
+        private void ApplyLines(string[] newLines)
+        {
+            string[] lines = RichText.GetLines(noteBox.Document);
+            int caret = RichText.GetOffset(noteBox.Document, noteBox.CaretPosition);
+            suppressSync = true;
+            var paras = RichText.Paragraphs(noteBox.Document);
+            for (int i = 0; i < paras.Count && i < newLines.Length; i++)
+                RichText.ApplyLineDelta(paras[i], lines[i], newLines[i]);
+            noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
+            suppressSync = false;
+            lastText = RichText.GetText(noteBox.Document);
+            saveTimer.Stop();
+            saveTimer.Start();
+        }
+
+        // ---------- 粘贴图片 / 自动超链接 ----------
+        private void NoteBox_Pasting(object sender, DataObjectPastingEventArgs e)
+        {
+            if (!e.DataObject.GetDataPresent(DataFormats.Bitmap)) return;
+            try
+            {
+                var bmp = e.DataObject.GetData(DataFormats.Bitmap) as BitmapSource;
+                if (bmp == null) return;
+                BitmapImage bi = RichText.BitmapToImage(bmp);
+                double iw = bi.PixelWidth > 0 ? bi.PixelWidth : 160;
+                double ih = bi.PixelHeight > 0 ? bi.PixelHeight : 80;
+                double scale = Math.Min(1.0, Math.Min(400.0 / iw, 300.0 / ih));
+                var img = new Image
+                {
+                    Source = bi,
+                    Stretch = Stretch.Uniform,
+                    Width = Math.Max(1, iw * scale),
+                    Height = Math.Max(1, ih * scale),
+                    Margin = new Thickness(0, 4, 0, 4)
+                };
+                var container = new InlineUIContainer(img);
+                Paragraph para = noteBox.CaretPosition.Paragraph;
+                if (para != null)
+                {
+                    para.Inlines.Add(container);
+                    noteBox.CaretPosition = para.ContentEnd;
+                }
+                e.CancelCommand();
+                ShowToast("已插入图片");
+            }
+            catch { }
+        }
+
+        private void AutoLinkWholeDocument()
+        {
+            if (imeComposing || loadingFile) return;
+            try
+            {
+                // 记录光标偏移，重建超链接后恢复，避免输入中被打断时跳位
+                int caret = RichText.GetOffset(noteBox.Document, noteBox.CaretPosition);
+                bool any = false;
+                foreach (Paragraph p in RichText.Paragraphs(noteBox.Document))
+                    if (RichText.AutoLink(p)) any = true;
+                if (any)
+                    noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
+            }
+            catch { }
+        }
+
+        private void NoteBox_LinkClick(object sender, RoutedEventArgs e)
+        {
+            var link = e.OriginalSource as Hyperlink;
+            if (link == null || link.NavigateUri == null) return;
+            try
+            {
+                Process.Start(new ProcessStartInfo(link.NavigateUri.ToString()) { UseShellExecute = true });
+                e.Handled = true;
+            }
+            catch { }
+        }
+
+        // ---------- 右键菜单 ----------
+        private void NoteBox_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+        {
+            rightClickedLink = null;
+            try
+            {
+                Point pt = Mouse.GetPosition(noteBox);
+                TextPointer tp = noteBox.GetPositionFromPoint(pt, true);
+                if (tp != null)
+                {
+                    rightClickedLink = RichText.FindHyperlink(tp);
+                    // Word 行为：右键点击时把插入点移到点击位置，保证
+                    //「继续编号 / 重新开始编号」作用于用户右键的那一行。
+                    // 点在超链接上或已有选区时不动 caret（保留取消链接 / 复制语义）。
+                    if (rightClickedLink == null && noteBox.Selection.IsEmpty)
+                        noteBox.CaretPosition = tp;
+                }
+            }
+            catch { }
+            if (menuRemoveLink != null)
+                menuRemoveLink.Visibility = rightClickedLink != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void MenuRemoveLink_Click(object sender, RoutedEventArgs e)
+        {
+            if (rightClickedLink != null) RichText.RemoveHyperlink(rightClickedLink);
+            rightClickedLink = null;
+        }
+
+        private void MenuContinue_Click(object sender, RoutedEventArgs e) { RenumberFromCaret(false); }
+        private void MenuRestart_Click(object sender, RoutedEventArgs e) { RenumberFromCaret(true); }
+
+        /// <summary>在当前光标所在行执行「继续编号」或「重新开始编号」。</summary>
+        private void RenumberFromCaret(bool restart)
+        {
+            Paragraph cur = noteBox.CaretPosition.Paragraph;
+            var paras = RichText.Paragraphs(noteBox.Document);
+            int idx = paras.IndexOf(cur);
+            if (idx < 0) return;
+            string[] lines = RichText.GetLines(noteBox.Document);
+            string[] newLines = AutoNumber.SetNumberAt(lines, cfg.number_rules, idx, restart);
+            ApplyLines(newLines);
+            ShowToast(restart ? "已重新开始编号" : "已继续编号");
         }
 
         // ---------- 标题栏操作 ----------
-        /// <summary>全部编号规则的签名，用于判断规则是否变化。</summary>
         private static string RuleSignature(Store.Settings s)
         {
             if (s == null || s.number_rules == null) return "";
@@ -363,15 +490,9 @@ namespace DailyNote
                 Store.Save(cfg);
                 ApplyTheme();
                 if (Store.GetDataFolder(cfg) != oldFolder) OpenToday(true);
-                // 编号规则变化后，对当前文本全文重排一次使其立即生效
-                if (RuleSignature(cfg) != oldRule && !string.IsNullOrEmpty(noteBox.Text))
+                if (RuleSignature(cfg) != oldRule && !string.IsNullOrEmpty(RichText.GetText(noteBox.Document)))
                 {
-                    int caret = noteBox.CaretIndex;
-                    suppressSync = true;
-                    noteBox.Text = AutoNumber.RenumberAll(noteBox.Text, cfg.number_rules);
-                    noteBox.CaretIndex = Math.Min(caret, noteBox.Text.Length);
-                    suppressSync = false;
-                    lastText = noteBox.Text;
+                    ApplyRenumberAll();
                     SaveCurrent();
                 }
             }
@@ -379,7 +500,7 @@ namespace DailyNote
 
         private void CopyBtn_Click(object sender, RoutedEventArgs e)
         {
-            string text = noteBox.Text.TrimEnd();
+            string text = RichText.GetText(noteBox.Document).TrimEnd();
             if (string.IsNullOrWhiteSpace(text)) { ShowToast("没有内容可复制"); return; }
             try { Clipboard.SetText(text); ShowToast("已复制全部（纯文本）"); }
             catch { ShowToast("复制失败"); }
@@ -393,8 +514,8 @@ namespace DailyNote
             };
             if (dlg.ShowDialog() == true)
             {
-                noteBox.Text = "";
-                noteBox.CaretIndex = 0;
+                RichText.SetPlainText(noteBox.Document, "");
+                noteBox.CaretPosition = noteBox.Document.ContentStart;
                 noteBox.Focus();
             }
         }
