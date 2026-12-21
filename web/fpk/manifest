@@ -1,5 +1,5 @@
 appname=dailynote
-version=1.0.6
+version=1.0.7
 display_name=每日速记
 desc=每日速记 —— 像笔记本一样每天自动记录，回车自动编号（Word 式），支持图片粘贴、网址邮箱超链接、深浅主题。数据保存在 NAS 本地，不上传云端，电脑浏览器和手机都能记。
 source=thirdparty

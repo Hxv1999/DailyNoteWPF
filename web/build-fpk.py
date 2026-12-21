@@ -62,7 +62,7 @@ def build(fnpack):
     if not os.path.isfile(built):
         raise RuntimeError("未找到打包产物: " + built)
     os.makedirs(INSTALLER, exist_ok=True)
-    out = os.path.join(INSTALLER, "每日速记_飞牛版_v1.0.3-06.fpk")
+    out = os.path.join(INSTALLER, "每日速记_飞牛版_v1.0.7.fpk")
     shutil.copy2(built, out)
     print("完成: %s (%d KB)" % (out, os.path.getsize(out) // 1024))
     return out
