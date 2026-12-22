@@ -34,7 +34,7 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                                     VerticalAlignment="Center" Margin="0,0,6,0">
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.8.6"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.8.7"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -79,6 +79,19 @@
                 <Border Grid.Row="1" x:Name="formatBar" Background="{DynamicResource ToolBarBg}"
                         BorderBrush="{DynamicResource Divider}" BorderThickness="0,0,0,1">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,6,0">
+                        <Button x:Name="undoBtn" Style="{StaticResource ToolBtn}" FontSize="15"
+                                Margin="0,0,1,0" ToolTip="撤销（Ctrl+Z）" Click="UndoBtn_Click">
+                            <Path Data="M3,6 L3,2 M3,6 L7,6 M3.6,5.4 A4.5,4.5 0 1,1 3,8.5"
+                                  Stroke="{DynamicResource TextPrimary}" StrokeThickness="1.4"
+                                  Fill="Transparent" Width="13" Height="13"/>
+                        </Button>
+                        <Button x:Name="redoBtn" Style="{StaticResource ToolBtn}" FontSize="15"
+                                Margin="1,0,2,0" ToolTip="重做（Ctrl+Y）" Click="RedoBtn_Click">
+                            <Path Data="M11,6 L11,2 M11,6 L7,6 M10.4,5.4 A4.5,4.5 0 1,0 11,8.5"
+                                  Stroke="{DynamicResource TextPrimary}" StrokeThickness="1.4"
+                                  Fill="Transparent" Width="13" Height="13"/>
+                        </Button>
+                        <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
                         <ComboBox x:Name="fontBox" Style="{StaticResource ToolCombo}" Width="138" Margin="0,0,2,0"
                                   ToolTip="选择字体" SelectionChanged="FontBox_SelectionChanged">
                             <!-- 像 Word 一样：每项用该字体自身渲染，优先显示中文名 -->

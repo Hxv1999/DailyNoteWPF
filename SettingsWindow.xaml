@@ -602,8 +602,14 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.8.6 本次更新（Windows）" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.8.7 本次更新（Windows）" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
+                                        <TextBlock Text="· 工具栏新增撤销/还原按钮，按撤销栈状态自动启用或禁用"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 修复在编号行最前面回车时新行跑到下方的问题，改为在上方新增行并自动顺延编号"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
                                         <TextBlock Text="· 新增多个命名便签（新建/重命名/删除），独立于按日期的速记，可反复编辑"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>

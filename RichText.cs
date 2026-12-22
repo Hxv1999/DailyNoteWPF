@@ -125,6 +125,16 @@ namespace DailyNote
             return p;
         }
 
+        /// <summary>在指定段落之前插入一个新段落，返回它（行首回车时在上方新增行）。</summary>
+        public static Paragraph InsertParagraphBefore(FlowDocument doc, Paragraph anchor, string text)
+        {
+            var p = new Paragraph();
+            if (!string.IsNullOrEmpty(text)) p.Inlines.Add(new Run(text));
+            if (anchor == null) doc.Blocks.Add(p);
+            else doc.Blocks.InsertBefore(anchor, p);
+            return p;
+        }
+
         /// <summary>取段落列表（顶层 Paragraph）。</summary>
         public static List<Paragraph> Paragraphs(FlowDocument doc)
         {

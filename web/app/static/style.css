@@ -129,6 +129,8 @@ body {
 }
 .fmt-btn:hover { background: var(--hover); border-color: var(--border); }
 .fmt-btn.active { background: var(--accent-soft); color: var(--accent-text); border-color: var(--border); }
+.fmt-btn:disabled { opacity: .38; cursor: default; }
+.fmt-btn:disabled:hover { background: transparent; border-color: transparent; }
 .fmt-select {
   background: var(--card); color: var(--text); border: 1px solid var(--border);
   border-radius: 6px; padding: 5px 6px; font-size: 12px; height: 28px; cursor: pointer;

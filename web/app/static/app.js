@@ -607,6 +607,8 @@
     $('fontSizeUp').addEventListener('click', function () { stepFontSize(1); });
     $('boldBtn').addEventListener('click', function () { execFormat('bold'); });
     $('underlineBtn').addEventListener('click', function () { execFormat('underline'); });
+    $('undoBtn').addEventListener('click', function () { doUndo(); });
+    $('redoBtn').addEventListener('click', function () { doRedo(); });
     $('foreColor').addEventListener('input', function () { restoreSelection(state.ctxRange); execFormat('foreColor', this.value); });
     $('backColor').addEventListener('input', function () { restoreSelection(state.ctxRange); execFormat('hiliteColor', this.value); });
 
@@ -634,10 +636,16 @@
   // ---------- 自定义撤销 / 重做 ----------
   // contenteditable 原生 undo 会被本程序的重排/自动链接 DOM 改写破坏，
   // 故用 innerHTML 快照自建撤销栈（与 Windows 端 XamlPackage 快照思路一致）。
+  function updateUndoButtons() {
+    var u = $('undoBtn'), r = $('redoBtn');
+    if (u) u.disabled = !(state.undoPos > 0);
+    if (r) r.disabled = !(state.undoPos >= 0 && state.undoPos < state.undoStack.length - 1);
+  }
   function resetUndoStack() {
     state.undoStack = [$('editor').innerHTML];
     state.undoPos = 0;
     clearTimeout(state.undoTimer);
+    updateUndoButtons();
   }
   function commitUndoSnapshot() {
     if (state.applyingUndo || state.applyingRemote) return;
@@ -649,6 +657,7 @@
     state.undoStack.push(html);
     state.undoPos = state.undoStack.length - 1;
     if (state.undoStack.length > 120) { state.undoStack.shift(); state.undoPos--; }
+    updateUndoButtons();
   }
   function scheduleUndoCommit() {
     clearTimeout(state.undoTimer);
@@ -680,6 +689,7 @@
     // 撤销后的内容要落盘，否则下次打开又变回去
     state.dirty = true;
     scheduleSave();
+    updateUndoButtons();
   }
 
   // ---------- 保存 ----------
@@ -944,6 +954,20 @@
         e.preventDefault();
         return;
       }
+      // 行首回车：在上方新增一行（只放编号前缀），原富内容行及后续编号顺延，原块格式不动。
+      if (caretOffsetIn(block) === 0 && rnext && !rnext.exitList) {
+        var rlen2 = AN.leadingNumberLength(rtext2, rules());
+        var rline = makeLine(rtext2.substring(0, rlen2));
+        editor.insertBefore(rline, block);
+        setCaret(rline, rlen2);
+        var rc4 = getCaretGlobalOffset();
+        renumberEditor();
+        setCaretGlobalOffset(rc4);
+        scheduleUndoCommit();
+        scheduleSave(); updateCounts();
+        e.preventDefault();
+        return;
+      }
       var rprefix = (rnext && !rnext.exitList) ? rnext.prefix : '';
       var added = makeLine(rprefix);
       editor.insertBefore(added, block.nextSibling);
@@ -962,6 +986,26 @@
     var off = bare ? range.startOffset : caretOffsetIn(block);
     var before = text.substring(0, off);
     var after = text.substring(off);
+
+    // 光标在编号行最前面（行首）回车：在上方新增一行，原行及后续编号顺延。
+    // 与 Windows 端一致：「1.甲 / 2.乙」在「1.甲」行首回车 → 「1.（空）/ 2.甲 / 3.乙」。
+    // 用整行 text 判断编号（行首时 before 为空，nextPrefix(before) 认不出编号行）。
+    // 行中/行尾回车仍走下方插入的原有行为，不受影响。
+    var whole = AN.nextPrefix(text, rules());
+    if (off === 0 && whole && !whole.exitList) {
+      var wlen = AN.leadingNumberLength(text, rules());
+      var wline = makeLine(text.substring(0, wlen)); // 新行只放编号前缀，内容为空
+      editor.insertBefore(wline, block);
+      setCaret(wline, wlen);
+      var wcaret = getCaretGlobalOffset();
+      renumberEditor();
+      setCaretGlobalOffset(wcaret);
+      scheduleUndoCommit();
+      scheduleSave(); updateCounts();
+      e.preventDefault();
+      return;
+    }
+
     var next = AN.nextPrefix(before, rules());
     if (!next) return; // 非编号行，交给浏览器默认换行
 

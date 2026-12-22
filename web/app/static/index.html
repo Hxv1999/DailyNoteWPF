@@ -104,6 +104,9 @@
       </div>
       <!-- 格式工具栏：另起一行，与 Windows 端一致 -->
       <div class="fmt-bar" id="fmtBar">
+        <button id="undoBtn" class="fmt-btn" title="撤销 (Ctrl+Z)">↶</button>
+        <button id="redoBtn" class="fmt-btn" title="重做 (Ctrl+Y)">↷</button>
+        <span class="fmt-sep"></span>
         <select id="fontFamily" class="fmt-select" title="字体">
           <option value="">默认字体</option>
           <option value="Microsoft YaHei, 微软雅黑, sans-serif">微软雅黑</option>
@@ -266,8 +269,10 @@
       </div>
 
       <div class="set-section">
-        <h3>v1.0.8.6 本次更新（飞牛端）</h3>
+        <h3>v1.0.8.7 本次更新（飞牛端）</h3>
         <p class="set-tip changelog">
+          · 格式工具栏新增撤销/还原按钮，按撤销栈状态自动启用或禁用<br>
+          · 编号行行首回车改为在上方新增一行，原行及后续编号自动顺延（行中/行尾回车不变）<br>
           · 新增多个命名便签（新建/重命名/删除），独立于按日期的速记，可反复编辑<br>
           · 新增内容搜索：输入关键词即可找出哪天有记录，点击查看<br>
           · 历史记录新增年月筛选与日历选择，快速定位历史<br>

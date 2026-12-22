@@ -1247,11 +1247,27 @@ namespace DailyNote
             }
             else
             {
-                Paragraph next = RichText.InsertParagraphAfter(noteBox.Document, para, prefix);
-                noteBox.CaretPosition = next.ContentEnd;
-                // 在列表中间回车插入新行后，后续同规则编号要自动顺延（1,2,3 → 1,2,新,3,4）。
-                // TextChanged 只在删除时重排，插入时不重排，故这里显式调用一次，与 Web 端 RenumberAll 行为一致。
-                ApplyRenumberAll();
+                // 光标在编号行最前面（Home/行首）时：在上方新增一行，原行及后续编号顺延。
+                // 这样「1.甲 / 2.乙」在「1.甲」行首回车 → 「1.（空）/ 2.甲 / 3.乙」，光标停在新行。
+                // 否则（行中/行尾回车）维持原行为：在下方插入新行。
+                bool atLineStart = noteBox.CaretPosition.CompareTo(para.ContentStart) <= 0;
+                if (atLineStart)
+                {
+                    int len = AutoNumber.LeadingNumberLength(lineText, cfg.number_rules);
+                    string leading = len > 0 ? lineText.Substring(0, len) : "";
+                    Paragraph prev = RichText.InsertParagraphBefore(noteBox.Document, para, leading);
+                    noteBox.CaretPosition = prev.ContentEnd;
+                    ApplyRenumberAll();
+                    noteBox.CaretPosition = prev.ContentEnd;
+                }
+                else
+                {
+                    Paragraph next = RichText.InsertParagraphAfter(noteBox.Document, para, prefix);
+                    noteBox.CaretPosition = next.ContentEnd;
+                    // 在列表中间回车插入新行后，后续同规则编号要自动顺延（1,2,3 → 1,2,新,3,4）。
+                    // TextChanged 只在删除时重排，插入时不重排，故这里显式调用一次，与 Web 端 RenumberAll 行为一致。
+                    ApplyRenumberAll();
+                }
             }
             e.Handled = true;
         }
@@ -1380,6 +1396,7 @@ namespace DailyNote
             if (snap != null) { undoStack.Add(snap); undoSignatures.Add(RichText.SnapshotSignature(noteBox.Document)); }
             undoPos = undoStack.Count - 1;
             undoCommitTimer.Stop();
+            UpdateUndoButtons();
         }
 
         /// <summary>把当前文档作为一个新撤销点提交（语义签名与栈顶相同则跳过）。</summary>
@@ -1402,6 +1419,7 @@ namespace DailyNote
             // 限制栈大小，避免长会话内存膨胀
             const int Max = 120;
             while (undoStack.Count > Max) { undoStack.RemoveAt(0); undoSignatures.RemoveAt(0); undoPos--; }
+            UpdateUndoButtons();
         }
 
         private void DoUndo()
@@ -1434,6 +1452,7 @@ namespace DailyNote
             restoringUndo = false;
             saveTimer.Stop();
             saveTimer.Start();
+            UpdateUndoButtons();
         }
 
         // ---------- 粘贴图片 / 自动超链接 ----------
@@ -1586,6 +1605,16 @@ namespace DailyNote
 
         private void MenuUndo_Click(object sender, RoutedEventArgs e) { DoUndo(); }
         private void MenuRedo_Click(object sender, RoutedEventArgs e) { DoRedo(); }
+        private void UndoBtn_Click(object sender, RoutedEventArgs e) { noteBox.Focus(); DoUndo(); }
+        private void RedoBtn_Click(object sender, RoutedEventArgs e) { noteBox.Focus(); DoRedo(); }
+
+        /// <summary>按撤销栈位置刷新工具栏撤销/重做按钮的可用状态。</summary>
+        private void UpdateUndoButtons()
+        {
+            if (undoBtn == null || redoBtn == null) return;
+            undoBtn.IsEnabled = undoPos > 0;
+            redoBtn.IsEnabled = undoPos >= 0 && undoPos < undoStack.Count - 1;
+        }
         private void MenuBold_Click(object sender, RoutedEventArgs e)
         {
             noteBox.Focus();
