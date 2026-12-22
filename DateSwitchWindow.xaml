@@ -79,7 +79,7 @@
                 </Setter.Value>
             </Setter>
             <Style.Triggers>
-                <DataTrigger Binding="{Binding HasRecord}" Value="False">
+                <DataTrigger Binding="{Binding Selectable}" Value="False">
                     <Setter Property="IsEnabled" Value="False"/>
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsToday}" Value="True">
@@ -138,13 +138,17 @@
                     </Grid>
                 </Border>
 
-                <!-- 月份导航 -->
+                <!-- 年月快速筛选 + 月份导航 -->
                 <Grid Grid.Row="1" Margin="14,0,14,0">
                     <Button x:Name="prevBtn" Style="{StaticResource NavBtn}" Content="‹"
                             HorizontalAlignment="Left" Click="PrevMonth_Click"/>
-                    <TextBlock x:Name="monthTitle" Text="2026年 12月" FontSize="13" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimary}"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <ComboBox x:Name="yearCombo" Style="{StaticResource ToolCombo}" Width="78"
+                                  FontSize="11.5" ToolTip="年份快速筛选" SelectionChanged="FilterCombo_Changed"/>
+                        <ComboBox x:Name="monthCombo" Style="{StaticResource ToolCombo}" Width="62"
+                                  Margin="6,0,0,0" FontSize="11.5" ToolTip="月份快速筛选"
+                                  SelectionChanged="FilterCombo_Changed"/>
+                    </StackPanel>
                     <Button x:Name="nextBtn" Style="{StaticResource NavBtn}" Content="›"
                             HorizontalAlignment="Right" Click="NextMonth_Click"/>
                 </Grid>

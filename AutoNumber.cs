@@ -231,6 +231,11 @@ namespace DailyNote
                     string.CompareOrdinal(line, i, suffix, 0, suffix.Length) != 0) return false;
                 i += suffix.Length;
             }
+            // 单层规则（如 "{n}."）不能以「数字.数字」中的第一段为编号：
+            // 日期 2026.12.22 / 11.11 会被误截成 2026. / 11.，重排后变成 1.12.22 / 1.11。
+            // 若后缀以点结尾且紧跟着数字，说明这是多级数字/日期的一部分，跳过该单层匹配。
+            if (suffix.EndsWith(".", StringComparison.Ordinal) && i < line.Length && char.IsDigit(line[i]))
+                return false;
             numberEnd = i;
 
             int g = i;
@@ -285,6 +290,9 @@ namespace DailyNote
                 var m = MultiLine.Match(line);
                 if (!m.Success) continue;
                 string[] seg = m.Groups[2].Value.Split('.');
+                // 多级编号模板只有两个占位符，只接受恰好两段（如 11.11 / 1.2）。
+                // 三段及以上（如日期 2026.12.22）不是编号，原样保留，避免被截断成 2026.12。
+                if (seg.Length != 2) continue;
                 int parent, child = 1;
                 int.TryParse(seg[0], out parent);
                 if (seg.Length >= 2) int.TryParse(seg[1], out child);
@@ -401,7 +409,7 @@ namespace DailyNote
         {
             if (lines == null || lines.Length == 0) return lines;
             rules = NormalizeRules(rules);
-            var counters = new Dictionary<string, int>(); // 模板 -> 当前序号（0 起）
+            var counters = new Dictionary<string, int>(); // key -> 当前序号；多级 key 含父号
             var interrupted = new HashSet<string>();
             var outLines = new string[lines.Length];
 
@@ -410,7 +418,7 @@ namespace DailyNote
                 string line = lines[i];
                 if (string.IsNullOrWhiteSpace(line))
                 {
-                    foreach (var r in rules) interrupted.Add(r.template);
+                    MarkInterrupted(interrupted, counters, rules);
                     outLines[i] = line;
                     continue;
                 }
@@ -418,29 +426,51 @@ namespace DailyNote
                 LineMatch m;
                 if (TryMatchLine(line, rules, out m))
                 {
-                    string key = m.Rule.template;
                     bool isMulti = m.Parts.Length >= 2;
-                    int startValue = isMulti ? 1 : m.Rule.start;
-                    int value = isMulti ? m.Parts[1] : m.Parts[0];
+                    // 多级编号按「模板+父号」分序列：11.11 与 1.1 互不干扰。
+                    string key = isMulti ? m.Rule.template + "\u0001" + m.Parts[0] : m.Rule.template;
                     bool followsNumber = counters.ContainsKey(key) && !interrupted.Contains(key);
-                    int order = (!followsNumber && value == startValue)
-                        ? 0
-                        : (counters.ContainsKey(key) ? counters[key] + 1 : 0);
-                    counters[key] = order;
-                    interrupted.Remove(key);
-                    string body = isMulti
-                        ? RenderMulti(m.Rule, m.Rule.start, order + 1)
-                        : Render(m.Rule, m.Rule.start + order);
-                    string content = line.Substring(m.NumberEnd + m.Gap.Length);
-                    outLines[i] = m.Indent + body + m.Gap + content;
+
+                    if (isMulti)
+                    {
+                        // 保留用户手写的父号与子号：把日期（如 11.11）当成多级编号时，
+                        // 不能强制改成 start.1（1.1）。只有紧接着同一父号的连续行才顺延子号。
+                        int child = followsNumber ? counters[key] + 1 : m.Parts[1];
+                        counters[key] = child;
+                        interrupted.Remove(key);
+                        string body = RenderMulti(m.Rule, m.Parts[0], child);
+                        string content = line.Substring(m.NumberEnd + m.Gap.Length);
+                        outLines[i] = m.Indent + body + m.Gap + content;
+                    }
+                    else
+                    {
+                        int startValue = m.Rule.start;
+                        int value = m.Parts[0];
+                        int order = (!followsNumber && value == startValue)
+                            ? 0
+                            : (counters.ContainsKey(key) ? counters[key] + 1 : 0);
+                        counters[key] = order;
+                        interrupted.Remove(key);
+                        string body = Render(m.Rule, m.Rule.start + order);
+                        string content = line.Substring(m.NumberEnd + m.Gap.Length);
+                        outLines[i] = m.Indent + body + m.Gap + content;
+                    }
                 }
                 else
                 {
-                    foreach (var r in rules) interrupted.Add(r.template);
+                    MarkInterrupted(interrupted, counters, rules);
                     outLines[i] = line;
                 }
             }
             return outLines;
+        }
+
+        /// <summary>空行/普通文字行：标记所有在用的编号序列为“已中断”，下次手写编号视为新起点。</summary>
+        private static void MarkInterrupted(HashSet<string> interrupted, Dictionary<string, int> counters,
+            List<NumberRule> rules)
+        {
+            foreach (var k in counters.Keys) interrupted.Add(k);
+            foreach (var r in rules) interrupted.Add(r.template);
         }
 
         /// <summary>取一行开头的编号前缀长度（含缩进、编号后缀与间隔），用于清除/替换编号。</summary>

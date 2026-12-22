@@ -28,3 +28,7 @@ settings.json
 # fpk 打包产物与自动同步的代码副本
 *.fpk
 web/fpk/app/server/
+
+# Python 缓存与图标生成中间文件
+__pycache__/
+*.miora

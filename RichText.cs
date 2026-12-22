@@ -412,6 +412,31 @@ namespace DailyNote
             return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
         }
 
+        /// <summary>读取旧版 &lt;font&gt; 标签属性，兼容双引号、单引号和无引号写法。</summary>
+        private static string FontAttrValue(string attrs, string name)
+        {
+            var m = Regex.Match(attrs, @"\b" + Regex.Escape(name) +
+                @"\s*=\s*(?:""([^""]*)""|'([^']*)'|([^\s>]+))", RegexOptions.IgnoreCase);
+            if (!m.Success) return "";
+            if (m.Groups[1].Success) return m.Groups[1].Value;
+            if (m.Groups[2].Success) return m.Groups[2].Value;
+            return m.Groups[3].Value;
+        }
+
+        /// <summary>把旧版 &lt;font face/color/size&gt; 属性转成 StyledText 可识别的 CSS。</summary>
+        private static string FontAttrsToCss(string attrs)
+        {
+            var parts = new List<string>();
+            string face = FontAttrValue(attrs, "face");
+            if (!string.IsNullOrEmpty(face)) parts.Add("font-family:" + face);
+            string color = FontAttrValue(attrs, "color");
+            if (!string.IsNullOrEmpty(color)) parts.Add("color:" + color);
+            string size = FontAttrValue(attrs, "size");
+            if (int.TryParse(size, out int sz) && sz > 0)
+                parts.Add("font-size:" + Math.Min(72, sz * 2) + "px");
+            return string.Join(";", parts);
+        }
+
         /// <summary>解析飞牛 Web 端生成的 &lt;span style="..."&gt;，还原为带样式的 Run。</summary>
         private static void StyledText(string style, string inner, Paragraph p)
         {
@@ -529,6 +554,7 @@ namespace DailyNote
             @"(?is)<img\b[^>]*src\s*=\s*""(?<img>[^""]+)""[^>]*/?>|" +
             @"<a\b[^>]*href\s*=\s*""(?<href>[^""]+)""[^>]*>(?<atext>.*?)</a>|" +
             @"<span\b[^>]*style\s*=\s*""(?<style>[^""]*)""[^>]*>(?<stext>.*?)</span>|" +
+            @"<font\b(?<fontattrs>[^>]*)>(?<ftext>.*?)</font>|" +
             @"<strong\b[^>]*>(?<strong>.*?)</strong>|<b\b[^>]*>(?<b>.*?)</b>|" +
             @"<em\b[^>]*>(?<em>.*?)</em>|<i\b[^>]*>(?<i>.*?)</i>|" +
             @"<u\b[^>]*>(?<u>.*?)</u>|" +
@@ -567,6 +593,10 @@ namespace DailyNote
                 else if (m.Groups["style"].Success) // <span style="...">text</span>
                 {
                     StyledText(m.Groups["style"].Value, m.Groups["stext"].Value, p);
+                }
+                else if (m.Groups["fontattrs"].Success) // 旧版 <font face="...">text</font>，转为等价 style
+                {
+                    StyledText(FontAttrsToCss(m.Groups["fontattrs"].Value), m.Groups["ftext"].Value, p);
                 }
                 else if (m.Groups["strong"].Success || m.Groups["b"].Success) // <strong>/<b>
                 {

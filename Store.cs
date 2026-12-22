@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Windows.Documents;
 
@@ -31,8 +32,15 @@ namespace DailyNote
             public string paper_color { get; set; } = "经典";
             public int transparency { get; set; } = 95;              // 亚克力透明度百分比 0~100，越大越透
             public string color_mode { get; set; } = Theme.Light;    // light / dark / system
+            public string default_font { get; set; } = "";           // 编辑器默认字体；空表示跟随系统默认（微软雅黑 UI）
             public bool minimize_to_tray { get; set; } = true;      // 最小化时缩到右下角系统托盘
-            public string data_folder { get; set; } = "";            // 为空表示程序所在目录
+            public string data_folder { get; set; } = "";            // 为空表示默认子文件夹（安装目录下「每日速记数据」）
+            // 主窗口上次几何状态；left/top 为 null 表示居中，宽高为 0 表示使用 XAML 默认值
+            public double? window_left { get; set; }
+            public double? window_top { get; set; }
+            public double window_width { get; set; } = 520;
+            public double window_height { get; set; } = 600;
+            public bool window_maximized { get; set; }
             // 多套自定义编号规则 + 当前启用的索引
             public List<NumberRule> number_rules { get; set; } = NumberRule.DefaultRules();
             public int active_rule { get; set; } = 0;
@@ -49,6 +57,39 @@ namespace DailyNote
 
         public static string Dir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
         public static string SettingsPath { get { return Path.Combine(Dir, "settings.json"); } }
+        /// <summary>默认数据子目录名：安装在 Program Files 等只读目录时也能在同一目录下建子文件夹存放。</summary>
+        public const string DefaultDataFolderName = "DailyNotes";
+
+        /// <summary>
+        /// 把安装目录根下已有的旧数据（*.hx 日记 / stickies / data.txt / .caret.json）
+        /// 一次性迁移到默认子文件夹，避免老用户切到新默认目录后"数据消失"。
+        /// settings.json 属于程序配置，固定留在根目录，不迁移。
+        /// 迁移只在目标子文件夹为空时进行，绝不覆盖已有数据。
+        /// </summary>
+        private static void MigrateLegacyDataToDefault(string sub)
+        {
+            try
+            {
+                Directory.CreateDirectory(sub);
+                // 目标目录已有数据文件则视为已迁移，避免重复搬运/覆盖
+                foreach (string _ in Directory.EnumerateFiles(sub, "*.hx")) return;
+
+                var candidates = new System.Collections.Generic.List<string>();
+                candidates.AddRange(Directory.EnumerateFiles(Dir, "*.hx"));
+                string legacyTxt = Path.Combine(Dir, "data.txt");
+                if (File.Exists(legacyTxt)) candidates.Add(legacyTxt);
+                string caret = Path.Combine(Dir, ".caret.json");
+                if (File.Exists(caret)) candidates.Add(caret);
+
+                foreach (string src in candidates)
+                {
+                    string dst = Path.Combine(sub, Path.GetFileName(src));
+                    if (!File.Exists(dst))
+                        File.Move(src, dst);   // 目标不存在才移动，绝不覆盖
+                }
+            }
+            catch { }
+        }
 
         /// <summary>取得实际使用的存放目录，确保存在；失败则回退到程序目录。</summary>
         public static string GetDataFolder(Settings s)
@@ -63,6 +104,14 @@ namespace DailyNote
                 }
                 catch { }
             }
+            // 默认：用安装目录下的子文件夹；老用户根目录若有旧数据，先迁移进去再使用
+            string sub = Path.Combine(Dir, DefaultDataFolderName);
+            try
+            {
+                MigrateLegacyDataToDefault(sub);
+                return sub;
+            }
+            catch { }
             return Dir;
         }
 
@@ -71,6 +120,171 @@ namespace DailyNote
         public static string FilePathFor(Settings s, DateTime date)
         {
             return Path.Combine(GetDataFolder(s), FileNameFor(date));
+        }
+
+        // ===== 同日多篇日记：yyyy-MM-dd 为基础篇，yyyy-MM-dd-N 为第 N+1 篇 =====
+        private static readonly Regex NoteKeyRe = new Regex(@"^(\d{4}-\d{2}-\d{2})(?:-(\d+))?$", RegexOptions.Compiled);
+
+        public static string NoteKeyFor(DateTime date, int index)
+        {
+            string baseKey = date.ToString("yyyy-MM-dd");
+            return index > 0 ? baseKey + "-" + index : baseKey;
+        }
+
+        public static string FileNameFor(string key) { return key + ".txt"; }
+
+        public static string FilePathFor(Settings s, string key)
+        {
+            return Path.Combine(GetDataFolder(s), FileNameFor(key));
+        }
+
+        public static bool IsNoteKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+            var m = NoteKeyRe.Match(key);
+            if (!m.Success) return false;
+            DateTime d;
+            return DateTime.TryParseExact(m.Groups[1].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out d);
+        }
+
+        public static DateTime DateOfKey(string key)
+        {
+            var m = NoteKeyRe.Match(key ?? "");
+            DateTime d;
+            if (m.Success && DateTime.TryParseExact(m.Groups[1].Value, "yyyy-MM-dd",
+                    CultureInfo.InvariantCulture, DateTimeStyles.None, out d)) return d;
+            return DateTime.Today;
+        }
+
+        public static int IndexOfKey(string key)
+        {
+            var m = NoteKeyRe.Match(key ?? "");
+            int n;
+            return m.Success && m.Groups[2].Success && int.TryParse(m.Groups[2].Value, out n) ? n : 0;
+        }
+
+        /// <summary>为当天分配下一个新日记文件的键：yyyy-MM-dd-1、-2 …</summary>
+        public static int NextIndexForDate(Settings s, DateTime date)
+        {
+            int max = 0;
+            try
+            {
+                string prefix = NoteKeyFor(date, 0);
+                foreach (string path in Directory.EnumerateFiles(GetDataFolder(s), prefix + "*.hx"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    if (!IsNoteKey(name) || DateOfKey(name).Date != date.Date) continue;
+                    int idx = IndexOfKey(name);
+                    if (idx > max) max = idx;
+                }
+            }
+            catch { }
+            return max + 1;
+        }
+
+        /// <summary>主动创建一个空的同日日记文件，立即出现在列表中并参与双端同步。</summary>
+        public static void CreateEmptyNote(Settings s, string key)
+        {
+            try
+            {
+                if (!IsNoteKey(key)) return;
+                string path = HxPathFor(FilePathFor(s, key));
+                if (File.Exists(path)) return;
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(path, HxEncode("", "", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"), ""),
+                    new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        /// <summary>判断某个笔记键是否已有文件（任一格式）。</summary>
+        public static bool NoteExists(Settings s, string key)
+        {
+            if (!IsNoteKey(key)) return false;
+            string txt = FilePathFor(s, key);
+            return File.Exists(HxPathFor(txt)) || File.Exists(txt) || File.Exists(JsonPathFor(txt));
+        }
+
+        /// <summary>删除一篇笔记（含所有格式镜像、备份）与光标记录。</summary>
+        public static void DeleteNote(Settings s, string key)
+        {
+            if (!IsNoteKey(key)) return;
+            string txt = FilePathFor(s, key);
+            var paths = new[] { txt, HxPathFor(txt), JsonPathFor(txt), RichPathFor(txt),
+                                txt + ".hxbak", JsonPathFor(txt) + ".hxbak", RichPathFor(txt) + ".hxbak" };
+            foreach (string p in paths)
+            {
+                try { if (File.Exists(p)) File.Delete(p); } catch { }
+            }
+            try
+            {
+                var dict = ReadCarets(s);
+                if (dict.Remove(key))
+                    File.WriteAllText(CaretPath(s), JsonSerializer.Serialize(dict), new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 把一篇笔记移动到新日期，返回新的笔记键。
+        /// 目标日期优先：目标日期没有任何笔记→用基础键（无编号，如 12-14）；
+        /// 目标日期已有笔记→顺延到下一个可用序号（如已有 12-14-1 则得到 12-14-2），绝不覆盖已有笔记。
+        /// </summary>
+        public static string MoveNote(Settings s, string oldKey, DateTime newDate)
+        {
+            if (!IsNoteKey(oldKey)) return oldKey;
+            string oldHx = HxPathFor(FilePathFor(s, oldKey));
+            if (!File.Exists(oldHx)) return oldKey;
+
+            // 目标日期已存在别的笔记？（排除自己，避免同日调整被误判为冲突）
+            bool targetHasOther = false;
+            try
+            {
+                string prefix = NoteKeyFor(newDate, 0);
+                foreach (string path in Directory.EnumerateFiles(GetDataFolder(s), prefix + "*.hx"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    if (name == oldKey || !IsNoteKey(name) || DateOfKey(name).Date != newDate.Date) continue;
+                    targetHasOther = true;
+                    break;
+                }
+            }
+            catch { }
+
+            string target;
+            if (!targetHasOther)
+                target = NoteKeyFor(newDate, 0);   // 空日期：基础键，不带编号
+            else
+            {
+                int next = NextIndexForDate(s, newDate);
+                if (next == 0) next = 1;
+                target = NoteKeyFor(newDate, next); // 已有笔记：顺延下一个可用序号
+            }
+            if (target == oldKey) return oldKey;   // 同键，无需移动
+
+            try
+            {
+                string newHx = HxPathFor(FilePathFor(s, target));
+                string dir = Path.GetDirectoryName(newHx);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.Copy(oldHx, newHx, true);     // 先复制成功再删旧，避免中途失败丢数据
+
+                // 迁移光标位置
+                try
+                {
+                    var dict = ReadCarets(s);
+                    int car;
+                    if (dict.TryGetValue(oldKey, out car)) { dict[target] = car; dict.Remove(oldKey); }
+                    File.WriteAllText(CaretPath(s), JsonSerializer.Serialize(dict), new UTF8Encoding(false));
+                }
+                catch { }
+
+                DeleteNote(s, oldKey);
+                return target;
+            }
+            catch { return oldKey; }
         }
 
         /// <summary>同一天的 Web 版 JSON 镜像路径（与 .txt 同目录）。</summary>
@@ -99,11 +313,35 @@ namespace DailyNote
                 { "updated", updated ?? "" },
                 { "rich", rich ?? "" }
             };
-            string json = JsonSerializer.Serialize(obj);
-            byte[] raw = new UTF8Encoding(false).GetBytes(json);
+            return HxEncodeJson(JsonSerializer.Serialize(obj));
+        }
+
+        /// <summary>把任意 JSON 字符串封装成 .hx（魔数头 + XOR 混淆 Base64），便签等结构共用。</summary>
+        private static string HxEncodeJson(string json)
+        {
+            byte[] raw = new UTF8Encoding(false).GetBytes(json ?? "{}");
             byte[] enc = new byte[raw.Length];
             for (int i = 0; i < raw.Length; i++) enc[i] = (byte)(raw[i] ^ HxKey[i % HxKey.Length]);
             return HxMagic + "\n" + Convert.ToBase64String(enc) + "\n";
+        }
+
+        /// <summary>读取任意 .hx 的 JSON 文档根节点；失败返回 null。</summary>
+        private static JsonDocument HxDecodeDoc(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                string content = File.ReadAllText(path, Encoding.UTF8);
+                string[] lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                if (lines.Length < 2 || lines[0] != HxMagic) return null;
+                var sb = new StringBuilder();
+                for (int i = 1; i < lines.Length; i++) sb.Append(lines[i]);
+                byte[] enc = Convert.FromBase64String(sb.ToString());
+                byte[] raw = new byte[enc.Length];
+                for (int i = 0; i < enc.Length; i++) raw[i] = (byte)(enc[i] ^ HxKey[i % HxKey.Length]);
+                return JsonDocument.Parse(raw);
+            }
+            catch { return null; }
         }
 
         /// <summary>读取 .hx 的 updated 时间戳（用于检测另一端是否改了同一天笔记）。</summary>
@@ -175,39 +413,51 @@ namespace DailyNote
             return sb.ToString();
         }
 
-        /// <summary>列出所有「有内容」的日期文件（倒序，最近的在前）。空文件不算记录，不出现在切换列表里。</summary>
-        public static List<DateTime> ListRecordedDates(Settings s)
+        /// <summary>列出全部日记文件键（yyyy-MM-dd / yyyy-MM-dd-N），日期倒序、同日按序号倒序。
+        /// 新版 .hx 即使暂时为空也算一篇（用户主动新建）；旧格式仍要求有内容。</summary>
+        public static List<string> ListRecordedKeys(Settings s)
         {
-            var result = new List<DateTime>();
+            var result = new List<string>();
             try
             {
                 string dir = GetDataFolder(s);
                 var seen = new HashSet<string>();
-                foreach (string pattern in new[] { "????-??-??.hx", "????-??-??.txt", "????-??-??.json" })
+                foreach (string path in Directory.EnumerateFiles(dir, "*.hx"))
                 {
-                    foreach (string path in Directory.EnumerateFiles(dir, pattern))
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    if (!IsNoteKey(name) || !seen.Add(name)) continue;
+                    result.Add(name);
+                }
+                foreach (string ext in new[] { ".json", ".txt" })
+                {
+                    foreach (string path in Directory.EnumerateFiles(dir, "*" + ext))
                     {
                         string name = Path.GetFileNameWithoutExtension(path);
-                        if (!seen.Add(name)) continue;
-                        DateTime d;
-                        if (!DateTime.TryParseExact(name, "yyyy-MM-dd", CultureInfo.InvariantCulture,
-                                DateTimeStyles.None, out d)) continue;
-                        string text;
-                        if (path.EndsWith(".hx", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var hd = HxDecode(path);
-                            text = hd != null && hd.TryGetValue("text", out var hxText) ? hxText : "";
-                        }
-                        else if (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                            text = ReadJsonText(path) ?? "";
-                        else
-                            text = LoadText(path);
-                        if (string.IsNullOrWhiteSpace(text)) continue;
-                        result.Add(d);
+                        if (!IsNoteKey(name) || !seen.Add(name)) continue;
+                        string text = ext == ".json" ? (ReadJsonText(path) ?? "") : LoadText(path);
+                        if (!string.IsNullOrWhiteSpace(text)) result.Add(name);
                     }
                 }
             }
             catch { }
+            result.Sort((a, b) =>
+            {
+                int c = DateOfKey(b).CompareTo(DateOfKey(a));
+                return c != 0 ? c : IndexOfKey(b).CompareTo(IndexOfKey(a));
+            });
+            return result;
+        }
+
+        /// <summary>日历/年月筛选用的唯一日期列表。</summary>
+        public static List<DateTime> ListRecordedDates(Settings s)
+        {
+            var result = new List<DateTime>();
+            var seen = new HashSet<string>();
+            foreach (string key in ListRecordedKeys(s))
+            {
+                DateTime d = DateOfKey(key).Date;
+                if (seen.Add(d.ToString("yyyy-MM-dd"))) result.Add(d);
+            }
             result.Sort((a, b) => b.CompareTo(a));
             return result;
         }
@@ -269,6 +519,17 @@ namespace DailyNote
                         s.minimize_to_tray = false;
                     if (r.TryGetProperty("data_folder", out var d) && d.ValueKind == JsonValueKind.String)
                         s.data_folder = d.GetString() ?? "";
+                    if (r.TryGetProperty("window_left", out var wl) && wl.ValueKind == JsonValueKind.Number && wl.TryGetDouble(out double wlValue))
+                        s.window_left = wlValue;
+                    if (r.TryGetProperty("window_top", out var wt) && wt.ValueKind == JsonValueKind.Number && wt.TryGetDouble(out double wtValue))
+                        s.window_top = wtValue;
+                    if (r.TryGetProperty("window_width", out var ww) && ww.ValueKind == JsonValueKind.Number && ww.TryGetDouble(out double wwValue))
+                        s.window_width = wwValue;
+                    if (r.TryGetProperty("window_height", out var wh) && wh.ValueKind == JsonValueKind.Number && wh.TryGetDouble(out double whValue))
+                        s.window_height = whValue;
+                    if (r.TryGetProperty("window_maximized", out var wx) &&
+                        (wx.ValueKind == JsonValueKind.True || wx.ValueKind == JsonValueKind.False))
+                        s.window_maximized = wx.GetBoolean();
                     // 新格式：多套规则 number_rules + active_rule
                     if (r.TryGetProperty("number_rules", out var nrs) && nrs.ValueKind == JsonValueKind.Array)
                     {
@@ -469,6 +730,106 @@ namespace DailyNote
                 BackupLegacy(txtPath);
             }
             catch { }
+        }
+
+        // ===== 便签：多个命名便签，独立于每日速记，两端共用 stickies.hx 整体同步 =====
+        public class Sticky
+        {
+            public string id { get; set; } = "";
+            public string name { get; set; } = "未命名便签";
+            public string html { get; set; } = "";
+            public string text { get; set; } = "";
+            public string updated { get; set; } = "";
+        }
+
+        private static string StickiesPath(Settings s)
+        {
+            return Path.Combine(GetDataFolder(s), "stickies.hx");
+        }
+
+        /// <summary>读取所有便签；文件不存在返回空列表。</summary>
+        public static List<Sticky> LoadStickies(Settings s)
+        {
+            var result = new List<Sticky>();
+            try
+            {
+                using var doc = HxDecodeDoc(StickiesPath(s));
+                if (doc == null || doc.RootElement.ValueKind != JsonValueKind.Object) return result;
+                if (!doc.RootElement.TryGetProperty("stickies", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                    return result;
+                foreach (var el in arr.EnumerateArray())
+                {
+                    if (el.ValueKind != JsonValueKind.Object) continue;
+                    var st = new Sticky();
+                    if (el.TryGetProperty("id", out var v) && v.ValueKind == JsonValueKind.String) st.id = v.GetString() ?? "";
+                    if (el.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String) st.name = n.GetString() ?? "";
+                    if (el.TryGetProperty("html", out var h) && h.ValueKind == JsonValueKind.String) st.html = h.GetString() ?? "";
+                    if (el.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String) st.text = t.GetString() ?? "";
+                    if (el.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String) st.updated = u.GetString() ?? "";
+                    result.Add(st);
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        /// <summary>整体保存便签列表（含顶层 updated 用于跨端同步）。</summary>
+        public static string SaveStickies(Settings s, List<Sticky> items)
+        {
+            string updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+            try
+            {
+                var root = new Dictionary<string, object>
+                {
+                    { "stickies", items ?? new List<Sticky>() },
+                    { "updated", updated }
+                };
+                string dir = GetDataFolder(s);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(StickiesPath(s), HxEncodeJson(JsonSerializer.Serialize(root)), new UTF8Encoding(false));
+            }
+            catch { }
+            return updated;
+        }
+
+        /// <summary>读取便签顶层 updated 时间戳（跨端检测是否变化）。</summary>
+        public static string StickiesUpdated(Settings s)
+        {
+            try
+            {
+                using var doc = HxDecodeDoc(StickiesPath(s));
+                if (doc != null && doc.RootElement.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String)
+                    return u.GetString() ?? "";
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>按内容搜索所有日期笔记：返回 (日期, 命中片段) 列表，日期倒序。</summary>
+        public static List<KeyValuePair<string, string>> SearchNotes(Settings s, string query)
+        {
+            var result = new List<KeyValuePair<string, string>>();
+            if (string.IsNullOrWhiteSpace(query)) return result;
+            string needle = query.Trim();
+            try
+            {
+                foreach (string key in ListRecordedKeys(s))
+                {
+                    string txtPath = FilePathFor(s, key);
+                    string text;
+                    var hd = HxDecode(HxPathFor(txtPath));
+                    if (hd != null && hd.TryGetValue("text", out var hxText)) text = hxText ?? "";
+                    else text = LoadText(txtPath);
+                    int idx = text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
+                    if (idx < 0) continue;
+                    int start = Math.Max(0, idx - 12);
+                    int len = Math.Min(60, text.Length - start);
+                    string snippet = text.Substring(start, len).Replace("\r", " ").Replace("\n", " ");
+                    result.Add(new KeyValuePair<string, string>(key, snippet));
+                }
+            }
+            catch { }
+            return result;
         }
 
         private static string CaretPath(Settings s)

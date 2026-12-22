@@ -12,7 +12,6 @@
   <!-- 顶部标题栏 -->
   <header id="topbar">
     <div class="brand">
-      <button id="sidebarToggle" class="icon-btn" title="展开/收起历史记录" aria-label="展开/收起历史记录">☰</button>
       <img class="logo" src="favicon.png" alt="每日速记">
       <span class="title">每日速记</span>
     </div>
@@ -24,13 +23,70 @@
   </header>
 
   <div id="main">
-    <!-- 左侧日期列表 -->
+    <!-- 侧栏中间显隐把手：固定在主区左边缘垂直居中，收起后依然可见可点 -->
+    <button id="sidebarHandle" class="sidebar-handle" title="收起侧栏" aria-label="收起侧栏">‹</button>
+    <!-- 左侧导航：搜索 / 日期 / 便签 -->
     <aside id="sidebar">
-      <div class="side-head">
-        <span>历史记录</span>
-        <button id="newBtn" class="mini-btn" title="新建今天">＋ 今天</button>
+      <!-- 搜索：日历按钮在搜索框右侧，筛选全部收进日历面板 -->
+      <div class="side-search">
+        <input id="searchInput" type="text" placeholder="🔍 搜索内容，找哪天有记录" autocomplete="off">
+        <button id="calBtn" class="search-cal" title="日历 / 年月日筛选">📅</button>
       </div>
-      <div id="dateList" class="date-list"></div>
+      <div id="searchResults" class="search-results" style="display:none"></div>
+      <!-- 日历面板：年月日快速筛选 + 月历 -->
+      <div id="calPanel" class="cal-panel">
+        <div class="cal-filter">
+          <select id="filterYear" title="年份快速筛选"><option value="0">全部年份</option></select>
+          <select id="filterMonth" title="月份快速筛选">
+            <option value="0">全年</option>
+            <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option>
+            <option value="4">4月</option><option value="5">5月</option><option value="6">6月</option>
+            <option value="7">7月</option><option value="8">8月</option><option value="9">9月</option>
+            <option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+          </select>
+          <select id="filterDay" title="日期快速筛选">
+            <option value="0">每日</option>
+            <option value="1">1日</option><option value="2">2日</option><option value="3">3日</option>
+            <option value="4">4日</option><option value="5">5日</option><option value="6">6日</option>
+            <option value="7">7日</option><option value="8">8日</option><option value="9">9日</option>
+            <option value="10">10日</option><option value="11">11日</option><option value="12">12日</option>
+            <option value="13">13日</option><option value="14">14日</option><option value="15">15日</option>
+            <option value="16">16日</option><option value="17">17日</option><option value="18">18日</option>
+            <option value="19">19日</option><option value="20">20日</option><option value="21">21日</option>
+            <option value="22">22日</option><option value="23">23日</option><option value="24">24日</option>
+            <option value="25">25日</option><option value="26">26日</option><option value="27">27日</option>
+            <option value="28">28日</option><option value="29">29日</option><option value="30">30日</option>
+            <option value="31">31日</option>
+          </select>
+        </div>
+        <div class="cal-head">
+          <button id="calPrev" class="mini-btn">‹</button>
+          <span id="calTitle">—</span>
+          <button id="calNext" class="mini-btn">›</button>
+        </div>
+        <div id="calGrid" class="cal-grid"></div>
+      </div>
+      <div class="side-head">
+        <span>速记笔记</span>
+        <span class="head-ops">
+          <button id="dateToggleBtn" class="mini-btn fold-btn" title="收起 / 展开速记笔记">▾</button>
+          <button id="newBtn" class="mini-btn" title="新建今天的一篇日记">＋</button>
+        </span>
+      </div>
+      <div id="dateWrap" class="fold-wrap">
+        <div id="dateList" class="date-list"></div>
+      </div>
+      <!-- 便签 -->
+      <div class="side-head sticky-head">
+        <span>便签 <b id="stickyCount" class="cnt">0</b></span>
+        <span class="head-ops">
+          <button id="stickyToggleBtn" class="mini-btn fold-btn" title="收起 / 展开便签">▾</button>
+          <button id="newStickyBtn" class="mini-btn" title="新建便签">＋</button>
+        </span>
+      </div>
+      <div id="stickyWrap" class="fold-wrap">
+        <div id="stickyList" class="sticky-list"></div>
+      </div>
       <div class="side-foot">
         <span id="dateCount">0 篇</span>
       </div>
@@ -104,6 +160,33 @@
   <div class="cm-item" data-act="paste">粘贴</div>
 </div>
 
+<!-- 速记笔记右键菜单：调整时间 / 删除 -->
+<div id="dateContextMenu" class="context-menu" style="display:none">
+  <div class="cm-item" data-act="moveTime">调整时间…</div>
+  <div class="cm-sep"></div>
+  <div class="cm-item cm-danger" data-act="deleteNote">删除这篇</div>
+</div>
+
+<!-- 调整时间弹窗 -->
+<div id="moveTimePanel" class="modal" style="display:none">
+  <div class="modal-mask"></div>
+  <div class="modal-card small">
+    <div class="modal-head"><h2>调整时间</h2><button id="moveTimeClose" class="tbtn">✕</button></div>
+    <div class="modal-body">
+      <p class="set-tip" id="moveTimeTip">选择新的日期，笔记将移动到该日期下。</p>
+      <div class="set-row">
+        <label>新日期</label>
+        <input id="moveTimeDate" type="date" class="rule-row-input">
+      </div>
+      <p class="set-tip">若该日期已有同名笔记，会自动顺延序号，不会覆盖或删除已有内容。</p>
+    </div>
+    <div class="modal-foot">
+      <button id="moveTimeCancel" class="mini-btn">取消</button>
+      <button id="moveTimeOk" class="primary-btn">确定</button>
+    </div>
+  </div>
+</div>
+
 <!-- 设置面板 -->
 <div id="settingsPanel" class="modal" style="display:none">
   <div class="modal-mask"></div>
@@ -131,6 +214,24 @@
             <option>薰衣草</option><option>浅灰纸</option>
           </select>
         </div>
+        <div class="set-row">
+          <label>默认字体</label>
+          <select id="defaultFont">
+            <option value="">默认字体</option>
+            <option value="Microsoft YaHei">微软雅黑</option>
+            <option value="Microsoft YaHei UI">微软雅黑 UI</option>
+            <option value="SimSun">宋体</option>
+            <option value="SimHei">黑体</option>
+            <option value="KaiTi">楷体</option>
+            <option value="FangSong">仿宋</option>
+            <option value="Arial">Arial</option>
+            <option value="Times New Roman">Times New Roman</option>
+            <option value="Verdana">Verdana</option>
+            <option value="Consolas">Consolas</option>
+            <option value="Courier New">Courier New</option>
+          </select>
+        </div>
+        <p class="set-tip">打开笔记时使用的字体，可在工具栏临时改成其他字体。</p>
       </div>
 
       <div class="set-section">
@@ -162,6 +263,22 @@
         <h3>关于</h3>
         <p class="set-tip">每日速记 Web 版 · 数据保存在 NAS 本地，不上传云端。<br>
         作者：少年如故 · 仓库：github.com/Hxv1999/DailyNoteWPF</p>
+      </div>
+
+      <div class="set-section">
+        <h3>v1.0.8.6 本次更新（飞牛端）</h3>
+        <p class="set-tip changelog">
+          · 新增多个命名便签（新建/重命名/删除），独立于按日期的速记，可反复编辑<br>
+          · 新增内容搜索：输入关键词即可找出哪天有记录，点击查看<br>
+          · 历史记录新增年月筛选与日历选择，快速定位历史<br>
+          · 修复空编号行回车不清编号、直接换行的问题<br>
+          · 「＋今天」改为「＋」：点击新建当天第 N 篇日记（yyyy-MM-dd-N），同一天可多篇并存<br>
+          · 修复旧版 &lt;font&gt; 便签内容显示为标签原文的问题<br>
+          · 设置新增「默认字体」：打开笔记即使用选定字体，工具栏仍可临时改字体<br>
+          · 侧栏展开/收起与速记笔记分组折叠补上平滑动画，不再生硬<br>
+          · 新增「桌面内窗口 / 浏览器新窗口」打开方式，安装向导与应用设置中均可切换<br>
+          · 修复 Windows 端空行在飞牛不显示的问题，应用介绍与多端同步说明已完善
+        </p>
       </div>
     </div>
     <div class="modal-foot">

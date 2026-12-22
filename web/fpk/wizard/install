@@ -1,0 +1,18 @@
+[
+  {
+    "stepTitle": "每日速记 · 打开方式",
+    "items": [
+      {
+        "type": "select",
+        "field": "open_mode",
+        "label": "桌面图标打开方式",
+        "options": [
+          { "label": "桌面内窗口（推荐）", "value": "iframe" },
+          { "label": "浏览器新窗口 / 新标签页", "value": "url" }
+        ],
+        "initValue": "iframe",
+        "helpText": "桌面内窗口：点击图标在飞牛桌面内嵌打开。浏览器新窗口：点击图标在浏览器中打开。安装后可在「应用中心 → 每日速记 → 设置」中随时修改。"
+      }
+    ]
+  }
+]

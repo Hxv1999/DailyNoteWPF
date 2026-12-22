@@ -7,6 +7,7 @@
 
   var state = {
     dates: [],
+    keys: [],
     current: '',
     settings: null,
     dirty: false,
@@ -18,6 +19,11 @@
     ctxLink: null,
     ctxRange: null,
     confirmCb: null,
+    // 便签模式：currentStickyId 非空时编辑区显示便签内容，否则显示某天笔记
+    currentStickyId: null,
+    stickies: [],
+    lastStickiesUpdated: '',
+    calMonth: null,
     // 自定义撤销栈：contenteditable 的原生 undo 会被 renumberEditor/自动链接的 DOM 改写破坏
     undoStack: [],
     undoPos: -1,
@@ -81,41 +87,263 @@
     });
     var sel = $('paperColor');
     if (sel) sel.value = pc;
+    // 默认字体：只作用于编辑器基础字体，正文里显式设置过字体的 span 不受影响
+    var df = (state.settings && state.settings.default_font) || '';
+    $('editor').style.fontFamily = df ? (df + ', sans-serif') : '';
+    var dfSel = $('defaultFont');
+    if (dfSel) dfSel.value = df;
   }
 
   // ---------- 日期列表 ----------
   function renderDates() {
     var list = $('dateList');
     list.innerHTML = '';
-    state.dates.forEach(function (d) {
+    filteredKeys().forEach(function (key) {
       var item = document.createElement('div');
-      item.className = 'date-item' + (d === state.current ? ' active' : '');
-      item.setAttribute('data-date', d);
+      // 便签模式下不高亮任何日期，避免日期与便签同时出现选中态
+      var isActive = !state.currentStickyId && key === state.current;
+      item.className = 'date-item' + (isActive ? ' active' : '');
+      item.setAttribute('data-date', key);
       var label = document.createElement('span');
-      label.textContent = d;
+      label.textContent = key;
       var prev = document.createElement('span');
       prev.className = 'preview';
-      prev.textContent = d === todayStr() ? '今天' : '';
+      prev.textContent = key === todayStr() || key.indexOf(todayStr() + '-') === 0 ? '今天' : '';
       item.appendChild(label); item.appendChild(prev);
       item.addEventListener('click', function () {
-        switchDate(d);
+        switchDate(key);
         if (isNarrow()) setSidebarCollapsed(true);  // 竖屏选完日期自动收起
+      });
+      item.addEventListener('contextmenu', function (e) {
+        e.preventDefault();
+        showDateContextMenu(e.clientX, e.clientY, key);
       });
       list.appendChild(item);
     });
-    $('dateCount').textContent = state.dates.length + ' 篇';
+    $('dateCount').textContent = state.keys.length + ' 篇';
   }
 
   function loadDates() {
     return api('/api/dates').then(function (r) {
       state.dates = r.dates || [];
+      state.keys = r.keys || state.dates.slice();
       if (state.dates.indexOf(todayStr()) < 0) state.dates.unshift(todayStr());
       state.dates.sort(); state.dates.reverse();
+      fillYearFilter();
+    });
+  }
+
+  // ---------- 年月快速筛选 ----------
+  function fillYearFilter() {
+    var sel = $('filterYear');
+    if (!sel) return;
+    var cur = sel.value || '0';
+    var years = {};
+    state.dates.forEach(function (d) { years[d.substring(0, 4)] = true; });
+    var html = '<option value="0">全部年份</option>';
+    Object.keys(years).sort().reverse().forEach(function (y) {
+      html += '<option value="' + y + '">' + y + '年</option>';
+    });
+    sel.innerHTML = html;
+    sel.value = years[cur] || cur === '0' ? cur : '0';
+  }
+
+  function filteredDates() {
+    var y = $('filterYear') ? $('filterYear').value : '0';
+    var m = $('filterMonth') ? $('filterMonth').value : '0';
+    var day = $('filterDay') ? $('filterDay').value : '0';
+    return state.dates.filter(function (d) {
+      if (y !== '0' && d.substring(0, 4) !== y) return false;
+      if (m !== '0' && d.substring(5, 7) !== String(m).padStart(2, '0')) return false;
+      if (day !== '0' && d.substring(8, 10) !== String(day).padStart(2, '0')) return false;
+      return true;
+    });
+  }
+
+  // 日期列表按「笔记键」过滤：yyyy-MM-dd 与 yyyy-MM-dd-N 共用同一组年月日条件
+  function filteredKeys() {
+    var y = $('filterYear') ? $('filterYear').value : '0';
+    var m = $('filterMonth') ? $('filterMonth').value : '0';
+    var day = $('filterDay') ? $('filterDay').value : '0';
+    return state.keys.filter(function (key) {
+      if (y !== '0' && key.substring(0, 4) !== y) return false;
+      if (m !== '0' && key.substring(5, 7) !== String(m).padStart(2, '0')) return false;
+      if (day !== '0' && key.substring(8, 10) !== String(day).padStart(2, '0')) return false;
+      return true;
+    });
+  }
+
+  // 年月日筛选联动：列表即时过滤，日历跳到对应年月
+  function onFilterChanged() {
+    renderDates();
+    var y = $('filterYear').value;
+    var m = $('filterMonth').value;
+    if (y !== '0' || m !== '0') {
+      var base = (state.current || todayStr()).split('-');
+      var yy = y !== '0' ? y : base[0];
+      var mm = m !== '0' ? String(m).padStart(2, '0') : base[1];
+      state.calMonth = yy + '-' + mm;
+      renderCalendar();
+    }
+  }
+
+  // ---------- 搜索 ----------
+  function doSearch(q) {
+    var box = $('searchResults');
+    if (!box) return;
+    q = (q || '').trim();
+    if (!q) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    api('/api/search?q=' + encodeURIComponent(q)).then(function (r) {
+      var hits = r.results || [];
+      box.style.display = 'block';
+      if (!hits.length) {
+        box.innerHTML = '<div class="search-head">未找到匹配记录</div>';
+        return;
+      }
+      var htmlOut = '<div class="search-head">找到 ' + hits.length + ' 天：</div>';
+      hits.forEach(function (h) {
+        htmlOut += '<div class="search-hit" data-date="' + h.date + '">'
+          + '<div class="d">' + escapeHtml(h.date) + '</div>'
+          + '<div class="s">' + escapeHtml(h.snippet || '') + '</div></div>';
+      });
+      box.innerHTML = htmlOut;
+      Array.prototype.forEach.call(box.querySelectorAll('.search-hit'), function (el) {
+        el.addEventListener('click', function () {
+          switchDate(el.getAttribute('data-date'));
+          if (isNarrow()) setSidebarCollapsed(true);
+        });
+      });
+    }).catch(function () { });
+  }
+
+  // ---------- 便签 ----------
+  function loadStickies() {
+    return api('/api/stickies').then(function (r) {
+      state.stickies = r.stickies || [];
+      state.lastStickiesUpdated = r.updated || '';
+      renderStickyList();
+    }).catch(function () { });
+  }
+
+  function renderStickyList() {
+    var list = $('stickyList');
+    if (!list) return;
+    list.innerHTML = '';
+    if ($('stickyCount')) $('stickyCount').textContent = state.stickies.length;
+    state.stickies.forEach(function (st) {
+      var item = document.createElement('div');
+      item.className = 'sticky-item' + (st.id === state.currentStickyId ? ' active' : '');
+      var name = document.createElement('span');
+      name.textContent = '📌 ' + st.name;
+      var ops = document.createElement('span');
+      ops.className = 'st-ops';
+      var rn = document.createElement('span'); rn.textContent = '✎'; rn.title = '重命名';
+      var del = document.createElement('span'); del.textContent = '✕'; del.title = '删除';
+      rn.addEventListener('click', function (e) { e.stopPropagation(); renameSticky(st); });
+      del.addEventListener('click', function (e) { e.stopPropagation(); deleteSticky(st); });
+      ops.appendChild(rn); ops.appendChild(del);
+      item.appendChild(name); item.appendChild(ops);
+      item.addEventListener('click', function () { openSticky(st.id); });
+      list.appendChild(item);
+    });
+  }
+
+  function openSticky(id) {
+    if (state.dirty) saveNow();
+    var st = null;
+    state.stickies.forEach(function (x) { if (x.id === id) st = x; });
+    if (!st) return;
+    state.currentStickyId = id;
+    $('editor').innerHTML = st.html || '';
+    $('curDate').textContent = '📌 ' + st.name;
+    state.dirty = false;
+    state.lastUpdated = st.updated || '';
+    resetUndoStack(); updateCounts(); setSaveState('已保存');
+    renderStickyList(); renderDates();
+    if (isNarrow()) setSidebarCollapsed(true);
+  }
+
+  function newSticky() {
+    var name = prompt('便签名称：', '未命名便签');
+    if (name === null) return;
+    name = name.trim() || '未命名便签';
+    var st = {
+      id: 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+      name: name, html: '', text: '', updated: new Date().toISOString().slice(0, 19)
+    };
+    state.stickies.push(st);
+    post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
+      if (r && r.updated) state.lastStickiesUpdated = r.updated;
+      openSticky(st.id);
+    });
+  }
+
+  function renameSticky(st) {
+    var name = prompt('重命名便签：', st.name);
+    if (name === null) return;
+    st.name = name.trim() || st.name;
+    st.updated = new Date().toISOString().slice(0, 19);
+    post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
+      if (r && r.updated) state.lastStickiesUpdated = r.updated;
+      renderStickyList();
+      if (st.id === state.currentStickyId) $('curDate').textContent = '📌 ' + st.name;
+    });
+  }
+
+  function deleteSticky(st) {
+    if (!confirm('确定删除便签「' + st.name + '」吗？此操作不可撤销。')) return;
+    state.stickies = state.stickies.filter(function (x) { return x.id !== st.id; });
+    post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
+      if (r && r.updated) state.lastStickiesUpdated = r.updated;
+      if (st.id === state.currentStickyId) { state.currentStickyId = null; switchDate(todayStr()); }
+      renderStickyList();
+    });
+  }
+
+  // ---------- 日历选择 ----------
+  function toggleCalendar() {
+    var panel = $('calPanel');
+    var open = !panel.classList.contains('open');
+    panel.classList.toggle('open', open);
+    if (open) {
+      var y = $('filterYear').value;
+      var m = $('filterMonth').value;
+      var anchor = (state.current || todayStr()).split('-');
+      state.calMonth = (y !== '0' ? y : anchor[0]) + '-' + (m !== '0' ? String(m).padStart(2, '0') : anchor[1]);
+      renderCalendar();
+    }
+  }
+
+  function renderCalendar() {
+    if (!state.calMonth) return;
+    var parts = state.calMonth.split('-');
+    var y = parseInt(parts[0], 10), m = parseInt(parts[1], 10);
+    $('calTitle').textContent = y + '年 ' + m + '月';
+    var grid = $('calGrid');
+    var html = '';
+    ['日', '一', '二', '三', '四', '五', '六'].forEach(function (w) { html += '<div class="wd">' + w + '</div>'; });
+    var firstDow = new Date(y, m - 1, 1).getDay();
+    var days = new Date(y, m, 0).getDate();
+    for (var i = 0; i < firstDow; i++) html += '<div class="cell empty"></div>';
+    var recorded = {};
+    state.dates.forEach(function (d) { recorded[d] = true; });
+    for (var d = 1; d <= days; d++) {
+      var ds = y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+      html += '<div class="cell' + (recorded[ds] ? ' has' : '') + '" data-date="' + ds + '">' + d + '</div>';
+    }
+    grid.innerHTML = html;
+    Array.prototype.forEach.call(grid.querySelectorAll('.cell.has'), function (el) {
+      el.addEventListener('click', function () {
+        switchDate(el.getAttribute('data-date'));
+        $('calPanel').classList.remove('open');
+        if (isNarrow()) setSidebarCollapsed(true);
+      });
     });
   }
 
   function switchDate(date) {
     if (state.dirty) saveNow();
+    state.currentStickyId = null;   // 切回按日期模式
     state.current = date;
     $('curDate').textContent = date + (date === todayStr() ? '（今天）' : '');
     renderDates();
@@ -129,9 +357,63 @@
     });
   }
 
+  // 新建当天的一篇独立日记：yyyy-MM-dd-N，建好后直接打开
+  function newNote() {
+    var t = todayStr();
+    if (state.dirty) saveNow();
+    return api('/api/newnote?date=' + encodeURIComponent(t)).then(function (r) {
+      return loadDates().then(function () {
+        switchDate(r.key);
+        renderDates();
+      });
+    }).then(function () {
+      if (isNarrow()) setSidebarCollapsed(true);
+    });
+  }
+
   // ---------- 自动同步：检测共享目录里 .hx 是否被 Windows 端改过 ----------
   function checkRemoteChange() {
-    if (!state.current || state.dirty || state.composing || state.applyingRemote) return;
+    // 日期列表始终轮询：Windows 新建 yyyy-MM-dd-N 后，飞牛端立即出现
+    api('/api/dates').then(function (r) {
+      var keys = r.keys || [];
+      if (keys.join('|') !== (state.keys || []).join('|')) {
+        state.keys = keys;
+        state.dates = r.dates || [];
+        fillYearFilter();
+        renderDates();
+      }
+    }).catch(function () { });
+
+    if (state.dirty || state.composing || state.applyingRemote) return;
+    // 便签文件始终轮询：即使当前在日期模式，Windows 新建/修改便签也要立刻显示
+    api('/api/stickies').then(function (r) {
+      var remote = r.updated || '';
+      if (remote && remote !== state.lastStickiesUpdated) {
+        state.stickies = r.stickies || [];
+        state.lastStickiesUpdated = remote;
+        renderStickyList();
+        if (state.currentStickyId) {
+          var cur = null;
+          state.stickies.forEach(function (x) { if (x.id === state.currentStickyId) cur = x; });
+          if (cur) {
+            var caret = getCaretGlobalOffset();
+            state.applyingRemote = true;
+            $('editor').innerHTML = cur.html || '';
+            $('curDate').textContent = '📌 ' + cur.name;
+            state.lastUpdated = cur.updated || '';
+            state.dirty = false;
+            resetUndoStack(); updateCounts(); setSaveState('已保存');
+            if (caret >= 0) setCaretGlobalOffset(caret);
+            state.applyingRemote = false;
+          } else {
+            state.currentStickyId = null;
+            switchDate(todayStr());
+          }
+        }
+      }
+    }).catch(function () { });
+
+    if (state.currentStickyId || !state.current) return;
     api('/api/note?date=' + encodeURIComponent(state.current)).then(function (r) {
       if (!state.current || state.dirty || state.composing || state.applyingRemote) return;
       var remote = r.updated || '';
@@ -172,33 +454,132 @@
     scheduleUndoCommit(); scheduleSave(); updateCounts();
     syncFormatButtons();
   }
+  // 把 rgb(r,g,b) / rgba(...) 转成 #rrggbb，供 <input type=color> 使用
+  function cssColorToHex(str) {
+    if (!str) return null;
+    var m = String(str).match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (!m) return null;
+    function h(n) { var v = parseInt(n, 10).toString(16); return v.length < 2 ? '0' + v : v; }
+    return '#' + h(m[1]) + h(m[2]) + h(m[3]);
+  }
+  // 取选区起点所在的元素（优先 range 的 startContainer，回退 anchorNode）
+  function selectionElement() {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    var n = null;
+    try { n = sel.getRangeAt(0).startContainer; } catch (e) { }
+    if (!n) n = sel.anchorNode;
+    var el = n && n.nodeType === 3 ? n.parentElement : n;
+    return el;
+  }
+  // 像 Word 一样：读取当前选区（或光标处）的实际样式，同步整条工具栏
   function syncFormatButtons() {
-    // 反映当前选区是否为加粗/下划线，避免按钮状态与正文不一致
     var b = $('boldBtn'), u = $('underlineBtn');
     try {
       if (b) b.classList.toggle('active', document.queryCommandState('bold'));
       if (u) u.classList.toggle('active', document.queryCommandState('underline'));
     } catch (e) { }
+
+    var editor = $('editor');
+    var el = selectionElement();
+    if (!el || !editor.contains(el)) return;
+    // 光标就落在 editor 根上时，用编辑器的计算样式兜底（不再直接 return）
+    var cs;
+    try { cs = window.getComputedStyle(el === editor ? editor : el); } catch (e) { return; }
+    if (!cs) return;
+
+    // 字号：映射到下拉里最接近的一项
+    var fs = parseFloat(cs.fontSize);
+    if (fs && $('fontSize')) {
+      var sel2 = $('fontSize'), best = null, bestD = 1e9;
+      Array.prototype.forEach.call(sel2.options, function (o) {
+        var v = parseInt(o.value, 10), d = Math.abs(v - fs);
+        if (d < bestD) { bestD = d; best = o.value; }
+      });
+      if (best != null) sel2.value = best;
+    }
+    // 字体：按首个字体名匹配下拉项
+    var fam = cs.fontFamily || '';
+    var firstFont = fam.split(',')[0].replace(/^["']|["']$/g, '').trim().toLowerCase();
+    if (firstFont && $('fontFamily')) {
+      var ff = $('fontFamily'), matchVal = null;
+      Array.prototype.forEach.call(ff.options, function (o) {
+        var oFirst = o.value.split(',')[0].replace(/^["']|["']$/g, '').trim().toLowerCase();
+        if (oFirst === firstFont) matchVal = o.value;
+      });
+      if (matchVal != null) ff.value = matchVal;
+    }
+    // 字体颜色 / 背景色
+    var fg = cssColorToHex(cs.color);
+    if (fg && $('foreColor')) $('foreColor').value = fg;
+    var bg = cssColorToHex(cs.backgroundColor);
+    if (bg && $('backColor') && bg !== '#000000') $('backColor').value = bg;
+  }
+  // 精确设置选区字号：execCommand('fontSize') 只接受 1~7（渲染尺寸与 px 不符），
+  // 直接用 Range 把选区内容包进 style="font-size:Npx" 的 span；飞牛与 Windows 两端
+  // 均以 font-size:XXpx 解析，保证字号准确、双端一致，且连续点击 A-/A+ 都能生效。
+  function applyFontSizePx(px) {
+    var editor = $('editor');
+    restoreSelection(state.ctxRange);
+    editor.focus();
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    var range = sel.getRangeAt(0);
+    try {
+      if (range.collapsed) {
+        // 无选区：插入带字号的零宽占位并把光标放其后，影响后续输入
+        var sp = document.createElement('span');
+        sp.style.fontSize = px + 'px';
+        sp.appendChild(document.createTextNode('\u200b'));
+        range.insertNode(sp);
+        var r = document.createRange();
+        r.setStart(sp.firstChild, 1); r.collapse(true);
+        sel.removeAllRanges(); sel.addRange(r);
+      } else {
+        // 先清掉选区内已有的 font-size / font[size]，避免内层覆盖外层新字号
+        var tmp = document.createElement('div');
+        tmp.appendChild(range.cloneContents());
+        Array.prototype.forEach.call(tmp.querySelectorAll('[style*="font-size"]'), function (s) {
+          s.style.removeProperty('font-size');
+        });
+        Array.prototype.forEach.call(tmp.querySelectorAll('font[size]'), function (f) {
+          f.removeAttribute('size');
+        });
+        var span = document.createElement('span');
+        span.style.fontSize = px + 'px';
+        while (tmp.firstChild) span.appendChild(tmp.firstChild);
+        range.deleteContents();
+        range.insertNode(span);
+        // 重新选中新 span 的内容，保证下一次 A-/A+ 继续作用于同一段
+        var r2 = document.createRange();
+        r2.selectNodeContents(span);
+        sel.removeAllRanges(); sel.addRange(r2);
+      }
+    } catch (e) { }
+    state.ctxRange = captureSelection();
+    scheduleUndoCommit(); scheduleSave(); updateCounts();
+    syncFormatButtons();
   }
   function stepFontSize(delta) {
-    var sel = $('fontSize');
-    var cur = parseInt(sel.value, 10) || 16;
-    var list = Array.prototype.map.call(sel.options, function (o) { return parseInt(o.value, 10); });
-    var idx = list.indexOf(cur);
-    if (idx < 0) idx = 3;
-    var nextIdx = Math.max(0, Math.min(list.length - 1, idx + delta));
-    sel.value = String(list[nextIdx]);
-    execFormat('fontSize', fontSizeToLegacy(list[nextIdx]));
-  }
-  // execCommand('fontSize') 只接受 1~7 的传统字号，需把像素字号映射到最接近的档位。
-  function fontSizeToLegacy(px) {
-    if (px <= 12) return '2';
-    if (px <= 14) return '3';
-    if (px <= 16) return '4';
-    if (px <= 18) return '4';
-    if (px <= 24) return '5';
-    if (px <= 36) return '6';
-    return '7';
+    var list = Array.prototype.map.call($('fontSize').options, function (o) { return parseInt(o.value, 10); });
+    // 以选区"实际字号"为基准找最接近档位，避免下拉被同步后取到旧值导致 A-/A+ 失效
+    var el = selectionElement();
+    var cur = 16;
+    if (el && $('editor').contains(el)) {
+      try { cur = parseFloat(window.getComputedStyle(el).fontSize) || 16; } catch (e) { }
+    } else {
+      cur = parseInt($('fontSize').value, 10) || 16;
+    }
+    var bestIdx = 0, bestD = 1e9;
+    for (var i = 0; i < list.length; i++) {
+      var d = Math.abs(list[i] - cur);
+      if (d < bestD) { bestD = d; bestIdx = i; }
+    }
+    var nextIdx = Math.max(0, Math.min(list.length - 1, bestIdx + delta));
+    var nextPx = list[nextIdx];
+    state.ctxRange = captureSelection();
+    $('fontSize').value = String(nextPx);
+    applyFontSizePx(nextPx);
   }
   function initFormatBar() {
     preserveSelectionOnMouseDown('fontSizeDown');
@@ -219,8 +600,8 @@
     });
     $('fontSize').addEventListener('mousedown', function (e) { state.ctxRange = captureSelection(); });
     $('fontSize').addEventListener('change', function () {
-      restoreSelection(state.ctxRange);
-      execFormat('fontSize', fontSizeToLegacy(parseInt(this.value, 10) || 16));
+      state.ctxRange = state.ctxRange || captureSelection();
+      applyFontSizePx(parseInt(this.value, 10) || 16);
     });
     $('fontSizeDown').addEventListener('click', function () { stepFontSize(-1); });
     $('fontSizeUp').addEventListener('click', function () { stepFontSize(1); });
@@ -359,13 +740,31 @@
     state.saveTimer = setTimeout(saveNow, 800);
   }
   function saveNow() {
-    if (!state.dirty || !state.current) return;
+    if (!state.dirty) return;
     clearTimeout(state.saveTimer);
     var editor = $('editor');
     // 只读取当前 DOM 保存，绝不重写 innerHTML —— 重写会重置光标，
     // 导致「输入 1. 变成 .1」和「回车后光标往上蹦」。编号在回车/删除时已排好。
     var html = editor.innerHTML;
     var text = editorPlainText();
+
+    // 便签模式：把编辑区内容写回对应便签
+    if (state.currentStickyId) {
+      var st = null;
+      state.stickies.forEach(function (x) { if (x.id === state.currentStickyId) st = x; });
+      if (!st) { state.dirty = false; return; }
+      st.html = html; st.text = text;
+      st.updated = new Date().toISOString().slice(0, 19);
+      post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
+        state.dirty = false;
+        setSaveState('已保存');
+        if (r && r.updated) state.lastStickiesUpdated = r.updated;
+        renderStickyList();
+      }).catch(function () { setSaveState('保存失败'); toast('保存失败，请稍后重试'); });
+      return;
+    }
+
+    if (!state.current) return;
     post('/api/note', { date: state.current, html: html, text: text }).then(function (r) {
       state.dirty = false;
       setSaveState('已保存');
@@ -532,13 +931,26 @@
     if (rich) {
       var rtext2 = blockText(block);
       var rnext = AN.nextPrefix(rtext2, rules());
+      // 空编号行（含富样式）回车：清除编号、退出列表，不插入新行。
+      // 旧实现无论 exitList 都用空前缀插入新行，导致「编号后无文本回车不清编号、直接换行」。
+      if (rnext && rnext.exitList) {
+        var rlen = AN.leadingNumberLength(rtext2, rules());
+        if (rlen > 0) removeLeadingChars(block, rlen);
+        var rcaret2 = getCaretGlobalOffset();
+        renumberEditor();
+        setCaretGlobalOffset(Math.max(0, rcaret2 - rlen));
+        scheduleUndoCommit();
+        scheduleSave(); updateCounts();
+        e.preventDefault();
+        return;
+      }
       var rprefix = (rnext && !rnext.exitList) ? rnext.prefix : '';
       var added = makeLine(rprefix);
       editor.insertBefore(added, block.nextSibling);
       setCaret(added, rprefix.length);
-      var rcaret2 = getCaretGlobalOffset();
+      var rcaret3 = getCaretGlobalOffset();
       renumberEditor();
-      setCaretGlobalOffset(rcaret2);
+      setCaretGlobalOffset(rcaret3);
       scheduleUndoCommit();
       scheduleSave(); updateCounts();
       e.preventDefault();
@@ -683,6 +1095,53 @@
   }
   function hideContextMenu() { $('contextMenu').style.display = 'none'; }
 
+  // ---------- 速记笔记右键：调整时间 / 删除 ----------
+  function showDateContextMenu(x, y, key) {
+    var menu = $('dateContextMenu');
+    state.dateCtxKey = key;
+    menu.style.display = 'block';
+    menu.style.left = Math.min(x, window.innerWidth - 170) + 'px';
+    menu.style.top = Math.min(y, window.innerHeight - 120) + 'px';
+  }
+  function hideDateContextMenu() { $('dateContextMenu').style.display = 'none'; }
+
+  function deleteNoteItem(key) {
+    if (!key) return;
+    confirm('确定删除「' + key + '」吗？此操作不可撤销。', function () {
+      post('/api/note/delete', { key: key }).then(function () {
+        return loadDates().then(function () {
+          if (state.current === key) switchDate(todayStr());
+          else renderDates();
+          toast('已删除 ' + key);
+        });
+      }).catch(function (e) { toast('删除失败：' + e.message); });
+    });
+  }
+
+  function openMoveTime(key) {
+    if (!key) return;
+    state.dateCtxKey = key;
+    $('moveTimeTip').textContent = '当前：' + key + '。选择新的日期，笔记将移动到该日期下。';
+    $('moveTimeDate').value = key.substring(0, 10);
+    $('moveTimePanel').style.display = 'flex';
+  }
+  function closeMoveTime() { $('moveTimePanel').style.display = 'none'; }
+  function doMoveTime() {
+    var key = state.dateCtxKey;
+    var date = $('moveTimeDate').value;
+    if (!key || !/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('请选择有效日期'); return; }
+    if (date === key.substring(0, 10)) { closeMoveTime(); return; }
+    if (state.dirty) saveNow();
+    post('/api/note/move', { key: key, date: date }).then(function (r) {
+      closeMoveTime();
+      return loadDates().then(function () {
+        if (state.current === key) switchDate(r.key);
+        else renderDates();
+        toast('已调整到 ' + r.key);
+      });
+    }).catch(function (e) { toast('调整失败：' + e.message); });
+  }
+
   function contextAction(act) {
     hideContextMenu();
     var editor = $('editor');
@@ -802,6 +1261,7 @@
     var themeBtn = document.querySelector('#themeSeg button.active');
     state.settings.theme = themeBtn ? themeBtn.getAttribute('data-v') : 'light';
     state.settings.paper_color = $('paperColor').value;
+    state.settings.default_font = $('defaultFont') ? $('defaultFont').value : '';
     // 数据目录也随「保存设置」一起提交：用户改了路径后习惯点底部的保存按钮，
     // 之前只保存主题/规则不提交目录，导致选了路径却不生效。
     var dirP = $('dataDirInput').value.trim();
@@ -834,13 +1294,20 @@
     if (!sb) return;
     sb.classList.toggle('collapsed', !!collapsed);
     if (mask) mask.classList.toggle('show', isNarrow() && !collapsed);
+    // 侧栏中间把手同步：收起态贴左沿、箭头 ›；展开态贴侧栏右沿、箭头 ‹
+    var handle = $('sidebarHandle');
+    if (handle) {
+      handle.classList.toggle('collapsed', !!collapsed);
+      handle.textContent = collapsed ? '›' : '‹';
+      handle.title = collapsed ? '展开侧栏' : '收起侧栏';
+    }
   }
   function initSidebar() {
-    var toggle = $('sidebarToggle');
     var mask = $('sidebarMask');
     // 初始：窄屏收起，宽屏展开
     setSidebarCollapsed(isNarrow());
-    if (toggle) toggle.addEventListener('click', function () {
+    var handle = $('sidebarHandle');
+    if (handle) handle.addEventListener('click', function () {
       var sb = $('sidebar');
       setSidebarCollapsed(!sb.classList.contains('collapsed'));
     });
@@ -852,12 +1319,33 @@
     else window.addEventListener('resize', onResize);
   }
 
+  // ---------- 速记笔记 / 便签分组折叠（带动画） ----------
+  function setSectionCollapsed(kind, collapsed) {
+    var wrap = $(kind + 'Wrap');
+    var btn = $(kind + 'ToggleBtn');
+    if (!wrap) return;
+    wrap.classList.toggle('collapsed', !!collapsed);
+    if (btn) {
+      btn.textContent = collapsed ? '▸' : '▾';
+      btn.title = (collapsed ? '展开' : '收起') + (kind === 'date' ? '速记笔记' : '便签');
+    }
+  }
+  function initFolds() {
+    $('dateToggleBtn').addEventListener('click', function () {
+      setSectionCollapsed('date', !$('dateWrap').classList.contains('collapsed'));
+    });
+    $('stickyToggleBtn').addEventListener('click', function () {
+      setSectionCollapsed('sticky', !$('stickyWrap').classList.contains('collapsed'));
+    });
+  }
+
   // ---------- 初始化 ----------
   function init() {
     var editor = $('editor');
 
     initFormatBar();
     initSidebar();
+    initFolds();
 
     // 输入法合成
     editor.addEventListener('compositionstart', function () { state.composing = true; });
@@ -903,12 +1391,23 @@
       if (a && a.href) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); }
     });
 
-    // 右键菜单项
-    document.querySelectorAll('.cm-item').forEach(function (it) {
+    // 右键菜单项（编辑器）
+    document.querySelectorAll('#contextMenu .cm-item').forEach(function (it) {
       it.addEventListener('click', function () { contextAction(it.getAttribute('data-act')); });
+    });
+    // 右键菜单项（速记笔记）
+    document.querySelectorAll('#dateContextMenu .cm-item').forEach(function (it) {
+      it.addEventListener('click', function () {
+        var key = state.dateCtxKey;
+        hideDateContextMenu();
+        var act = it.getAttribute('data-act');
+        if (act === 'moveTime') openMoveTime(key);
+        else if (act === 'deleteNote') deleteNoteItem(key);
+      });
     });
     document.addEventListener('click', function (e) {
       if (!e.target.closest || !e.target.closest('#contextMenu')) hideContextMenu();
+      if (!e.target.closest || !e.target.closest('#dateContextMenu')) hideDateContextMenu();
     });
 
     // 顶栏按钮
@@ -951,17 +1450,38 @@
       });
     });
     $('newBtn').addEventListener('click', function () {
-      var t = todayStr();
-      if (state.dates.indexOf(t) < 0) { state.dates.unshift(t); renderDates(); }
-      switchDate(t);
-      if (isNarrow()) setSidebarCollapsed(true);
+      newNote();
     });
+
+    // 搜索 / 年月日筛选 / 日历 / 便签
+    $('searchInput').addEventListener('input', function () { doSearch(this.value); });
+    $('filterYear').addEventListener('change', onFilterChanged);
+    $('filterMonth').addEventListener('change', onFilterChanged);
+    $('filterDay').addEventListener('change', onFilterChanged);
+    $('calBtn').addEventListener('click', toggleCalendar);
+    $('calPrev').addEventListener('click', function () {
+      if (!state.calMonth) return;
+      var p = state.calMonth.split('-'); var d = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 2, 1);
+      state.calMonth = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      renderCalendar();
+    });
+    $('calNext').addEventListener('click', function () {
+      if (!state.calMonth) return;
+      var p = state.calMonth.split('-'); var d = new Date(parseInt(p[0], 10), parseInt(p[1], 10), 1);
+      state.calMonth = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      renderCalendar();
+    });
+    $('newStickyBtn').addEventListener('click', newSticky);
 
     $('confirmCancel').addEventListener('click', function () { $('confirmPanel').style.display = 'none'; });
     $('confirmOk').addEventListener('click', function () {
       $('confirmPanel').style.display = 'none';
       if (state.confirmCb) state.confirmCb();
     });
+    // 调整时间弹窗
+    $('moveTimeClose').addEventListener('click', closeMoveTime);
+    $('moveTimeCancel').addEventListener('click', closeMoveTime);
+    $('moveTimeOk').addEventListener('click', doMoveTime);
 
     // 离开前保存
     window.addEventListener('beforeunload', function () { if (state.dirty) saveNow(); });
@@ -980,13 +1500,16 @@
     api('/api/settings').then(function (s) {
       state.settings = s;
       applyTheme();
-      return loadDates();
+      return Promise.all([loadDates(), loadStickies()]);
     }).then(function () {
       switchDate(todayStr());
     });
 
     // 暴露给测试
-    window.__dn = { state: state, AN: AN, saveNow: saveNow, switchDate: switchDate };
+    window.__dn = { state: state, AN: AN, saveNow: saveNow, switchDate: switchDate, doSearch: doSearch,
+                    newNote: newNote, loadDates: loadDates, openSticky: openSticky,
+                    toggleCalendar: toggleCalendar, setSectionCollapsed: setSectionCollapsed,
+                    deleteNoteItem: deleteNoteItem, openMoveTime: openMoveTime, doMoveTime: doMoveTime };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

@@ -1,2 +1,5 @@
 #!/bin/bash
-exit 0
+# 在飞牛「应用中心 → 设置」修改打开方式后重新写入桌面入口配置
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+bash "$SCRIPT_DIR/apply_open_mode"
+exit $?

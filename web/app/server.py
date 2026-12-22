@@ -41,12 +41,15 @@ MIME = {
     ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json; charset=utf-8",
 }
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-NOTE_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})\.(hx|json|txt)$")
+# 笔记键：基础日期 yyyy-MM-dd，或同一天的第 N 篇 yyyy-MM-dd-N
+NOTE_KEY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-(\d+))?$")
+NOTE_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.(hx|json|txt)$")
 _lock = threading.Lock()
 
 DEFAULT_SETTINGS = {
     "theme": "light",           # light / dark / system
     "paper_color": "经典",
+    "default_font": "",         # 编辑器默认字体；空表示浏览器/系统默认
     "data_dir": "",             # 笔记存放目录；为空表示用 ROOT_DIR（容器挂载的 /data）
     "rules": [
         {"name": "数字点", "template": "{n}.", "start": 1, "enabled": True},
@@ -113,6 +116,45 @@ def hx_decode(path):
 
 def read_hx(date):
     return hx_decode(hx_path(date))
+
+
+# ===== 便签（多个命名便签，与每日速记分开）：单独一个 stickies.hx，两端整体同步 =====
+def stickies_path():
+    return os.path.join(data_dir(), "stickies.hx")
+
+
+def read_stickies():
+    d = hx_decode(stickies_path())
+    if not isinstance(d, dict):
+        return {"stickies": [], "updated": ""}
+    items = d.get("stickies", [])
+    if not isinstance(items, list):
+        items = []
+    clean = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        clean.append({
+            "id": str(it.get("id", "") or ""),
+            "name": str(it.get("name", "") or "未命名便签"),
+            "html": str(it.get("html", "") or ""),
+            "text": str(it.get("text", "") or ""),
+            "updated": str(it.get("updated", "") or ""),
+        })
+    return {"stickies": clean, "updated": str(d.get("updated", "") or "")}
+
+
+def write_stickies(obj):
+    items = obj.get("stickies", []) if isinstance(obj, dict) else []
+    if not isinstance(items, list):
+        items = []
+    updated = (obj.get("updated", "") if isinstance(obj, dict) else "") or datetime.now().isoformat(timespec="seconds")
+    data = {"stickies": items, "updated": str(updated)}
+    tmp = stickies_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(hx_encode(data))
+    os.replace(tmp, stickies_path())
+    return data["updated"]
 
 
 def backup_legacy(date):
@@ -282,21 +324,164 @@ def load_settings():
     return merged
 
 
-def list_dates():
-    dates = set()
+def list_keys(include_empty_hx=True):
+    """列出全部笔记键（yyyy-MM-dd 或 yyyy-MM-dd-N），同一天按序号倒序。
+
+    新版 .hx 即使暂时为空也算一篇（用户主动新建）；旧 .json/.txt 仍要求有内容，
+    避免把迁移残留的空文件显示出来。
+    """
+    keys = set()
     current = data_dir()
     try:
         names = os.listdir(current)
     except Exception:
         names = []
-    # .hx 是统一格式；.json/.txt 仅用于未迁移的旧数据
     for name in names:
         m = NOTE_FILE_RE.match(name)
         if not m:
             continue
-        date = m.group(1)
-        if date in dates:
+        key = m.group(1)
+        if m.group(2) == "hx":
+            data = hx_decode(os.path.join(current, name)) or {}
+            text = data.get("text", "")
+            if include_empty_hx or (text and text.strip()):
+                keys.add(key)
+        elif m.group(2) == "json":
+            data = read_json(os.path.join(current, name), {})
+            if data.get("text", "").strip():
+                keys.add(key)
+        else:
+            try:
+                with open(os.path.join(current, name), "r", encoding="utf-8") as f:
+                    if f.read().strip():
+                        keys.add(key)
+            except Exception:
+                pass
+
+    def sort_key(k):
+        km = NOTE_KEY_RE.match(k)
+        return (km.group(1), int(km.group(2) or 0))
+
+    return sorted(keys, key=sort_key, reverse=True)
+
+
+def list_dates():
+    """日历/年月筛选用的唯一日期列表。"""
+    days = set()
+    for key in list_keys():
+        km = NOTE_KEY_RE.match(key)
+        if km:
+            days.add(km.group(1))
+    return sorted(days, reverse=True)
+
+
+def next_note_key(date):
+    """为指定日期分配下一个笔记键：yyyy-MM-dd-1、-2 …（基础文件记为 0）。"""
+    if not DATE_RE.match(date):
+        return ""
+    max_idx = 0
+    try:
+        names = os.listdir(data_dir())
+    except Exception:
+        names = []
+    for name in names:
+        m = NOTE_FILE_RE.match(name)
+        if not m:
             continue
+        km = NOTE_KEY_RE.match(m.group(1))
+        if not km or km.group(1) != date:
+            continue
+        idx = int(km.group(2) or 0)
+        if idx > max_idx:
+            max_idx = idx
+    return date + "-" + str(max_idx + 1)
+
+
+def note_exists(key):
+    """某个笔记键是否已有文件（任一格式）。"""
+    if not NOTE_KEY_RE.match(key or ""):
+        return False
+    return (os.path.isfile(hx_path(key)) or os.path.isfile(note_path(key))
+            or os.path.isfile(txt_path(key)))
+
+
+def delete_note(key):
+    """删除一篇笔记（含所有格式镜像与 .hxbak 备份）。"""
+    if not NOTE_KEY_RE.match(key or ""):
+        return False
+    paths = [note_path(key), txt_path(key), hx_path(key),
+             os.path.join(data_dir(), key + ".rich.xamlpkg")]
+    for p in paths:
+        for f in (p, p + ".hxbak"):
+            try:
+                if os.path.isfile(f):
+                    os.remove(f)
+            except Exception:
+                pass
+    return True
+
+
+def move_note(old_key, new_date):
+    """把一篇笔记移动到新日期，返回新键。
+    目标日期优先：目标日期没有任何笔记→用基础键（无编号，如 12-14）；
+    目标日期已有笔记→顺延下一个可用序号（已有 12-14-1 则得到 12-14-2），绝不覆盖已有笔记。"""
+    if not NOTE_KEY_RE.match(old_key or "") or not DATE_RE.match(new_date or ""):
+        return old_key
+    old_hx = hx_path(old_key)
+    if not os.path.isfile(old_hx):
+        return old_key
+    # 目标日期是否已存在别的笔记（排除自己）
+    target_has_other = False
+    try:
+        for name in os.listdir(data_dir()):
+            m = NOTE_FILE_RE.match(name)
+            if not m:
+                continue
+            key = m.group(1)
+            if key == old_key:
+                continue
+            km = NOTE_KEY_RE.match(key)
+            if km and km.group(1) == new_date:
+                target_has_other = True
+                break
+    except Exception:
+        pass
+    if not target_has_other:
+        target = new_date
+    else:
+        target = next_note_key(new_date)
+    if target == old_key:
+        return old_key
+    try:
+        with open(old_hx, "rb") as f:
+            data = f.read()
+        tmp = hx_path(target) + ".tmp"
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, hx_path(target))
+        delete_note(old_key)
+        return target
+    except Exception:
+        return old_key
+
+
+def search_notes(query):
+    """按内容搜索：返回匹配的笔记键（含同日序号）+ 命中片段，按日期倒序。"""
+    query = (query or "").strip()
+    if not query:
+        return []
+    needle = query.lower()
+    current = data_dir()
+    results = []
+    try:
+        names = os.listdir(current)
+    except Exception:
+        names = []
+    for name in names:
+        m = NOTE_FILE_RE.match(name)
+        if not m:
+            continue
+        key = m.group(1)
         if m.group(2) == "hx":
             data = hx_decode(os.path.join(current, name)) or {}
             text = data.get("text", "")
@@ -309,9 +494,20 @@ def list_dates():
                     text = f.read()
             except Exception:
                 text = ""
-        if text and text.strip():
-            dates.add(date)
-    return sorted(dates, reverse=True)
+        text = text or ""
+        idx = text.lower().find(needle)
+        if idx < 0:
+            continue
+        start = max(0, idx - 12)
+        snippet = text[start:start + 60].replace("\n", " ").replace("\r", " ")
+        results.append({"date": key, "snippet": snippet})
+
+    def sort_key(x):
+        km = NOTE_KEY_RE.match(x["date"])
+        return (km.group(1), int(km.group(2) or 0)) if km else (x["date"], 0)
+
+    results.sort(key=sort_key, reverse=True)
+    return results
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -346,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.7.7"})
+            return self._send(200, {"ok": True, "version": "1.0.8.6"})
 
         if path == "/api/data-dir":
             s = load_settings()
@@ -366,13 +562,13 @@ class Handler(BaseHTTPRequestHandler):
                     m = NOTE_FILE_RE.match(name)
                     if not m:
                         continue
-                    date = m.group(1)
-                    if date in seen:
+                    key = m.group(1)
+                    if key in seen:
                         continue
-                    seen.add(date)
-                    d = read_note(date)
+                    seen.add(key)
+                    d = read_note(key)
                     notes.append({
-                        "date": date,
+                        "date": key,
                         "html": d.get("html", ""),
                         "text": d.get("text", ""),
                         "updated": d.get("updated", ""),
@@ -380,15 +576,36 @@ class Handler(BaseHTTPRequestHandler):
                     })
             except Exception:
                 pass
-            notes.sort(key=lambda x: x["date"], reverse=True)
+            notes.sort(key=lambda x: (NOTE_KEY_RE.match(x["date"]).group(1),
+                                      int(NOTE_KEY_RE.match(x["date"]).group(2) or 0))
+                       if NOTE_KEY_RE.match(x["date"]) else (x["date"], 0), reverse=True)
             return self._send(200, {"notes": notes})
 
         if path == "/api/dates":
-            return self._send(200, {"dates": list_dates()})
+            return self._send(200, {"dates": list_dates(), "keys": list_keys()})
+
+        if path == "/api/newnote":
+            date = parse_qs(parsed.query).get("date", [""])[0]
+            key = next_note_key(date)
+            if not key:
+                return self._send(400, {"error": "invalid date"})
+            with _lock:
+                if not hx_decode(hx_path(key)):
+                    write_note(key, {
+                        "html": "", "text": "", "updated": datetime.now().isoformat(timespec="seconds"), "rich": ""
+                    })
+            return self._send(200, {"key": key})
+
+        if path == "/api/search":
+            q = parse_qs(parsed.query).get("q", [""])[0]
+            return self._send(200, {"results": search_notes(q)})
+
+        if path == "/api/stickies":
+            return self._send(200, read_stickies())
 
         if path == "/api/note":
             date = parse_qs(parsed.query).get("date", [""])[0]
-            if not DATE_RE.match(date):
+            if not NOTE_KEY_RE.match(date):
                 return self._send(400, {"error": "invalid date"})
             data = read_note(date)
             return self._send(200, {
@@ -420,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/note":
             date = body.get("date", "")
-            if not DATE_RE.match(date):
+            if not NOTE_KEY_RE.match(date):
                 return self._send(400, {"error": "invalid date"})
             text = body.get("text", "")
             if not text:
@@ -434,6 +651,28 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 write_note(date, obj)
             return self._send(200, {"ok": True, "updated": obj["updated"]})
+
+        if path == "/api/note/delete":
+            key = body.get("key", "")
+            if not NOTE_KEY_RE.match(key):
+                return self._send(400, {"error": "invalid key"})
+            with _lock:
+                delete_note(key)
+            return self._send(200, {"ok": True})
+
+        if path == "/api/note/move":
+            key = body.get("key", "")
+            new_date = body.get("date", "")
+            if not NOTE_KEY_RE.match(key) or not DATE_RE.match(new_date):
+                return self._send(400, {"error": "invalid key or date"})
+            with _lock:
+                new_key = move_note(key, new_date)
+            return self._send(200, {"ok": True, "key": new_key})
+
+        if path == "/api/stickies":
+            with _lock:
+                updated = write_stickies(body)
+            return self._send(200, {"ok": True, "updated": updated})
 
         if path == "/api/settings":
             if not isinstance(body, dict):

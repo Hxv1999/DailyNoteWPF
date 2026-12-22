@@ -58,6 +58,15 @@ namespace DailyNote
         {
             Color c = C(hex); c.A = a; return new SolidColorBrush(c);
         }
+        /// <summary>把强调色 b 按比例 t 混入底色 a，用于让导航栏等面板跟随当前主题色。</summary>
+        private static Color Mix(Color a, Color b, double t)
+        {
+            t = Math.Max(0, Math.Min(1, t));
+            return Color.FromArgb(a.A,
+                (byte)Math.Round(a.R + (b.R - a.R) * t),
+                (byte)Math.Round(a.G + (b.G - a.G) * t),
+                (byte)Math.Round(a.B + (b.B - a.B) * t));
+        }
         private static void Set(string key, Brush brush) { Application.Current.Resources[key] = brush; }
 
         /// <summary>读取 Windows 系统强调色（透明/亚克力模式下日期高亮使用）。
@@ -119,10 +128,10 @@ namespace DailyNote
             Set("BarBg", new SolidColorBrush(barColor));
             // 格式工具栏底色：与主体（编辑区 RootBg）完全一致，避免出现一条突兀的白色/灰色带
             Set("ToolBarBg", new SolidColorBrush(rootColor));
-            // 字体/字号框底色：不再用纯白，与主体保持接近，仅靠细边框区分模块
-            Set("ToolCtrlBg", acrylic
-                ? B(dark ? (byte)0x26 : (byte)0x86, "#FFFFFF")
-                : new SolidColorBrush(rootColor));
+            // 字体/字号框底色：与主体同色，只稍微提高不透明度；透明模式不再出现突兀的白色块
+            Set("ToolCtrlBg", new SolidColorBrush(acrylic
+                ? Color.FromArgb((byte)Math.Min(255, rootA + 40), rootColor.R, rootColor.G, rootColor.B)
+                : rootColor));
             Set("RootBorder", acrylic
                 ? B(dark ? (byte)0x55 : (byte)0x99, dark ? "#5A6472" : "#FFFFFF")
                 : new SolidColorBrush(C(paper[3])));
@@ -144,23 +153,38 @@ namespace DailyNote
             Set("SoftBg", B(dark ? "#343C47" : "#F0F3F7"));
             Set("SoftBorder", B(dark ? "#47505E" : "#DCE2EA"));
             Set("SoftHover", B(dark ? "#3F4A58" : "#E4ECF7"));
-            Set("NavBg", B(dark ? "#242A33" : "#EDF2F8"));
-            Set("NavBorder", B(dark ? "#38414D" : "#DCE4EE"));
-            Set("NavHover", B(dark ? "#37424F" : "#E4ECF7"));
-            Set("NavSelBg", B(dark ? "#33465F" : "#DCE8F7"));
-            Set("Accent", B(dark ? "#74A7E2" : "#3F6EA8"));
-            Set("AccentHover", B(dark ? "#5E91CF" : "#335F92"));
+            // 导航栏配色跟随当前主题：类纸模式以纸张底色为基底混入标题栏色。
+            // 透明模式侧栏与编辑区保持完全相同的底色，只靠不透明度区分，不被系统强调色染色。
+            Color navBase = dark ? C("#1F242C") : (acrylic
+                ? Color.FromArgb(255, rootColor.R, rootColor.G, rootColor.B)
+                : C(paper[0]));
+            Color themeTint = acrylic ? SystemAccentColor() : C(paper[1]);
+            Set("NavBg", new SolidColorBrush(acrylic ? navBase : Mix(navBase, themeTint, dark ? 0.16 : 0.13)));
+            // 透明模式：侧栏边框改成柔和但清晰可见的中性灰，纯白在浅色壁纸上会「看不清」；
+            // 用中性灰而非主题色，避免把侧栏染成其他颜色，同时保持足够对比度。
+            Set("NavBorder", acrylic
+                ? B(dark ? "#4E5968" : "#B9C4D1")
+                : new SolidColorBrush(Mix(navBase, themeTint, dark ? 0.30 : 0.26)));
+            Set("NavHover", acrylic ? B(dark ? "#2C323B" : "#EDF1F6")
+                : new SolidColorBrush(Mix(navBase, themeTint, dark ? 0.26 : 0.22)));
+            Set("NavSelBg", acrylic ? B(dark ? "#384656" : "#E0E7EF")
+                : new SolidColorBrush(Mix(navBase, themeTint, dark ? 0.42 : 0.34)));
+            Set("Accent", new SolidColorBrush(themeTint));
+            Set("AccentHover", new SolidColorBrush(Mix(themeTint, dark ? C("#FFFFFF") : C("#000000"), 0.16)));
             // 切换日期窗口的日期高亮色：类纸模式跟随当前纸张标题栏色，透明模式取系统强调色。
             // 不加入下方 surfaces 缩放列表，保持实色、清晰可读。
             Set("CalAccent", acrylic ? new SolidColorBrush(SystemAccentColor()) : B(paper[1]));
-            Set("AccentText", B(dark ? "#8FBBEE" : "#2B5D99"));
-            Set("AccentSoftBg", B(dark ? "#2F4156" : "#EEF4FB"));
+            Set("AccentText", new SolidColorBrush(Mix(themeTint, dark ? C("#FFFFFF") : C("#000000"), dark ? 0.30 : 0.22)));
+            Set("AccentSoftBg", acrylic ? B(dark ? "#2F3A47" : "#E9EEF5")
+                : new SolidColorBrush(Mix(navBase, themeTint, dark ? 0.22 : 0.12)));
             // 编辑区选中高亮：对比度明显高于 AccentSoftBg，选中文字反色，避免"看不到选中效果"
             Set("SelBg", B(dark ? "#3E6FA3" : "#8FBCE8"));
             Set("SelText", B(dark ? "#FFFFFF" : "#102A43"));
-            Set("Track", B(dark ? "#3D4652" : "#E3E9F1"));
-            Set("ThumbStroke", B(dark ? "#74A7E2" : "#3F6EA8"));
-            Set("ThumbFill", B(dark ? "#74A7E2" : "#3F6EA8"));
+            // 滚动条滑块跟随当前主题色：切纸张颜色时侧栏滚动条一起变化，而不是固定蓝灰。
+            Set("Track", acrylic ? B(dark ? "#333B45" : "#E4E9EF")
+                : new SolidColorBrush(Mix(navBase, themeTint, dark ? 0.10 : 0.08)));
+            Set("ThumbStroke", new SolidColorBrush(Mix(themeTint, dark ? C("#FFFFFF") : C("#000000"), 0.10)));
+            Set("ThumbFill", new SolidColorBrush(Mix(themeTint, dark ? C("#FFFFFF") : C("#000000"), 0.10)));
             Set("TagBg", B(dark ? "#2F4156" : "#E8EFF9"));
             Set("WarnBg", B(dark ? "#3A3324" : "#FFF8E8"));
             Set("WarnBorder", B(dark ? "#5E5030" : "#F0DCA8"));
@@ -187,8 +211,8 @@ namespace DailyNote
                 double factor = Math.Max(0.08, veil);
                 string[] surfaces = {
                     "CardBg", "CardBorder", "SoftBg", "SoftBorder", "SoftHover",
-                    "NavBg", "NavBorder", "NavHover", "NavSelBg", "AccentSoftBg",
-                    "Track", "TagBg", "WarnBg", "WarnBorder", "Divider",
+                    "NavHover", "NavSelBg", "AccentSoftBg",
+                    "Track", "TagBg", "WarnBg", "WarnBorder",
                     "ListBg", "PreviewBg", "BadgeBg", "SwitchOff", "RootBorder"
                 };
                 foreach (string key in surfaces)
@@ -199,6 +223,26 @@ namespace DailyNote
                     c.A = (byte)Math.Max(0, Math.Round(c.A * factor));
                     Application.Current.Resources[key] = new SolidColorBrush(c);
                 }
+
+                // 透明模式下侧栏与编辑区「同色不同透明度」：只把侧栏压得更实一档来区分区域，
+                // 不再混入系统强调色改变色相；分隔线同样保持原色、只提高不透明度。
+                Action<string, byte> setAlpha = (key, alpha) =>
+                {
+                    var sb = Application.Current.Resources[key] as SolidColorBrush;
+                    if (sb == null) return;
+                    Color c = sb.Color;
+                    c.A = alpha;
+                    Application.Current.Resources[key] = new SolidColorBrush(c);
+                };
+                // rootA 是编辑区透明度；侧栏在同一底色上更实（数值越大越不透明），最低 110 保证「不太透明」
+                byte navA = (byte)Math.Min(225, Math.Max((byte)110, rootA + 70));
+                setAlpha("NavBg", navA);
+                // 边框保持实色中性灰、不随透明度压低，否则浅色壁纸上会「看不清」边界
+                // （搜索框、分区边框也用同一资源，一并变得清晰）
+                setAlpha("NavHover", (byte)Math.Min(235, Math.Max((byte)70, navA + 20)));
+                setAlpha("NavSelBg", (byte)Math.Min(240, Math.Max((byte)90, navA + 45)));
+                setAlpha("AccentSoftBg", (byte)Math.Min(220, Math.Max((byte)70, navA + 25)));
+                setAlpha("Divider", (byte)Math.Min(210, Math.Max((byte)90, rootA + 45)));
             }
 
             if (w != null) Ui.ApplyMaterial(w, acrylic, dark);

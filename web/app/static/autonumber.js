@@ -151,6 +151,9 @@
       if (line.substring(i, i + suffix.length) !== suffix) return null;
       i += suffix.length;
     }
+    // 单层规则（如 "{n}."）不能以「数字.数字」中的第一段为编号：
+    // 日期 2026.12.22 / 11.11 会被误截成 2026. / 11.，重排后变成 1.12.22 / 1.11。
+    if (/\.$/.test(suffix) && i < line.length && /\d/.test(line[i])) return null;
     var numberEnd = i;
     var g = i;
     while (g < line.length && (line[g] === ' ' || line[g] === '\t')) g++;
@@ -176,6 +179,9 @@
       var m = MULTI_RE.exec(line);
       if (!m) continue;
       var seg = m[2].split('.');
+      // 多级编号模板只有两个占位符，只接受恰好两段（如 11.11 / 1.2）。
+      // 三段及以上（如日期 2026.12.22）不是编号，原样保留，避免被截断成 2026.12。
+      if (seg.length !== 2) continue;
       var parent = parseInt(seg[0], 10) || 0;
       var child = seg.length >= 2 ? (parseInt(seg[1], 10) || 1) : 1;
       return {
@@ -199,6 +205,12 @@
     return null;
   }
 
+  /** 空行/普通文字行：标记所有在用的编号序列为“已中断”，下次手写编号视为新起点。 */
+  function markInterrupted(interrupted, counters, rules) {
+    Object.keys(counters).forEach(function (k) { interrupted[k] = true; });
+    rules.forEach(function (r) { interrupted[r.template] = true; });
+  }
+
   /** 全文重排：返回新的行数组（行数不变）。 */
   function renumberLines(lines, rules) {
     if (!lines || !lines.length) return lines;
@@ -208,25 +220,36 @@
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
       if (!line.trim()) {
-        rules.forEach(function (r) { interrupted[r.template] = true; });
+        markInterrupted(interrupted, counters, rules);
         out[i] = line;
         continue;
       }
       var m = tryMatchLine(line, rules);
       if (m) {
-        var key = m.rule.template;
         var isMulti = m.parts.length >= 2;
-        var startValue = isMulti ? 1 : m.rule.start;
-        var value = isMulti ? m.parts[1] : m.parts[0];
+        // 多级编号按「模板+父号」分序列：11.11 与 1.1 互不干扰。
+        var key = isMulti ? m.rule.template + '\u0001' + m.parts[0] : m.rule.template;
         var follows = (key in counters) && !interrupted[key];
-        var order = (!follows && value === startValue) ? 0 : ((key in counters) ? counters[key] + 1 : 0);
-        counters[key] = order;
-        delete interrupted[key];
-        var body = isMulti ? renderMulti(m.rule, m.rule.start, order + 1) : render(m.rule, m.rule.start + order);
+        var body;
+        if (isMulti) {
+          // 保留用户手写的父号与子号：日期（如 11.11）不被强制改成 1.1。
+          // 只有紧接着同一父号的连续行才顺延子号。
+          var child = follows ? counters[key] + 1 : m.parts[1];
+          counters[key] = child;
+          delete interrupted[key];
+          body = renderMulti(m.rule, m.parts[0], child);
+        } else {
+          var startValue = m.rule.start;
+          var value = m.parts[0];
+          var order = (!follows && value === startValue) ? 0 : ((key in counters) ? counters[key] + 1 : 0);
+          counters[key] = order;
+          delete interrupted[key];
+          body = render(m.rule, m.rule.start + order);
+        }
         var content = line.substring(m.numberEnd + m.gap.length);
         out[i] = m.indent + body + m.gap + content;
       } else {
-        rules.forEach(function (r) { interrupted[r.template] = true; });
+        markInterrupted(interrupted, counters, rules);
         out[i] = line;
       }
     }

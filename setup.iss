@@ -1,5 +1,5 @@
 ﻿#define MyAppName "每日速记"
-#define MyAppVersion "1.0.7.7"
+#define MyAppVersion "1.0.8.6"
 #define MyAppPublisher "少年如故"
 #define MyAppURL "https://github.com/Hxv1999/DailyNoteWPF"
 #define MyAppExeName "每日速记.exe"
@@ -20,7 +20,7 @@ DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
 AllowNoIcons=yes
 OutputDir=installer
-OutputBaseFilename=每日速记_1.0.7.7_安装包
+OutputBaseFilename=每日速记_1.0.8.6_安装包
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -32,7 +32,8 @@ CloseApplications=yes
 CloseApplicationsFilter={#MyAppExeName}
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+; 安装向导、卸载程序全部使用简体中文；单一语言时不再弹出语言选择页
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务:"; Flags: unchecked

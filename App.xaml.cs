@@ -2,6 +2,7 @@ using System;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
+using System.Windows.Input;
 
 namespace DailyNote
 {
@@ -29,6 +30,14 @@ namespace DailyNote
 
             base.OnStartup(e);
 
+            // 全局消除键盘焦点虚线框（黑色虚线）。用类级处理器统一命中所有控件，
+            // 之后新增的按钮/文本框/列表项也会自动生效，无需逐个设置 FocusVisualStyle。
+            EventManager.RegisterClassHandler(
+                typeof(UIElement),
+                UIElement.GotKeyboardFocusEvent,
+                new KeyboardFocusChangedEventHandler(OnGotKeyboardFocus),
+                true);
+
             // 崩溃日志兜底：未捕获异常写入数据目录的 crash.log，便于定位闪退原因。
             DispatcherUnhandledException += (s, ex) =>
             {
@@ -43,6 +52,13 @@ namespace DailyNote
             var main = new MainWindow();
             MainWindow = main;
             main.Show();
+        }
+
+        /// <summary>任何控件获得键盘焦点时清掉默认焦点虚线（黑色虚线框）。</summary>
+        private static void OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            var fe = e.NewFocus as FrameworkElement;
+            if (fe != null) fe.FocusVisualStyle = null;
         }
 
         private static void LogCrash(string detail)

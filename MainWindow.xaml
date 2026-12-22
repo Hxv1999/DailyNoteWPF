@@ -28,13 +28,13 @@
                             <TextBlock Text="每日速记" x:Name="titleText" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{DynamicResource BarText}" VerticalAlignment="Center"/>
                             <Button x:Name="dateBtn" Style="{StaticResource CaptionBtn}" Content="切换日期"
-                                    FontSize="10" Padding="6,2" Margin="8,0,0,0"
+                                    FontSize="10" Padding="6,2" Margin="2,0,0,0"
                                     ToolTip="切换日期（仅列出有记录的日期）"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="DateBtn_Click"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                                     VerticalAlignment="Center" Margin="0,0,6,0">
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.7.7"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.8.6"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -127,19 +127,125 @@
                                       StrokeThickness="1.1" Margin="5,1,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
-                        <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
-                        <Button x:Name="formatBrushBtn" Style="{StaticResource ToolBtn}" Padding="5,2" Margin="0,0,2,0"
-                                ToolTip="格式刷：先选中文字点此按钮，再选中目标文字套用格式（Esc 取消）"
-                                Click="FormatBrushBtn_Click">
-                            <Path Data="M2.5,11.5 L2.5,8.5 L8.8,2.2 L11,4.4 L4.7,10.7 L1.7,10.7 Z M8.8,2.2 L10.2,0.8 L12.4,3 L11,4.4"
-                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                  StrokeThickness="1.1" Fill="Transparent" Width="15" Height="15" Stretch="Uniform"/>
-                        </Button>
                     </StackPanel>
                 </Border>
 
-                <!-- 笔记本编辑区（富文本：图片 / 超链接） -->
-                <RichTextBox x:Name="noteBox" Grid.Row="2"
+                <!-- 主体：左侧导航栏（搜索 / 日期 / 便签）+ 编辑区 -->
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="navCol" Width="Auto"/>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 左侧导航：可折叠，宽度用 DoubleAnimation 平滑过渡 -->
+                    <Border Grid.Column="0" x:Name="navPanel" Width="186" HorizontalAlignment="Left"
+                            ClipToBounds="True" FocusVisualStyle="{x:Null}"
+                            Background="{DynamicResource NavBg}"
+                            BorderBrush="{DynamicResource NavBorder}" BorderThickness="0,0,1,0">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <!-- 搜索框：占位提示 + 右侧日历按钮 -->
+                            <Border Grid.Row="0" Margin="10,10,10,6" Background="{DynamicResource CardBg}"
+                                    BorderBrush="{DynamicResource NavBorder}" BorderThickness="1" CornerRadius="6">
+                                <Grid>
+                                    <!-- 放大镜图标：圆形镜片 + 右下手柄，替代原来不易辨认的钩子 -->
+                                    <Path Data="M6,1 a5,5 0 1,0 0,10 a5,5 0 1,0 0,-10 M9.6,9.6 L13.5,13.5"
+                                          Stroke="{DynamicResource TextMuted}" StrokeThickness="1.2"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Width="14" Height="14" Margin="8,0,0,0"
+                                          HorizontalAlignment="Left" VerticalAlignment="Center"
+                                          IsHitTestVisible="False"/>
+                                    <TextBlock x:Name="searchHint" Text="搜索内容" FontSize="12"
+                                               Foreground="{DynamicResource TextMuted}" Margin="26,0,30,0"
+                                               VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                    <TextBox x:Name="searchBox" Background="Transparent" BorderThickness="0"
+                                             Foreground="{DynamicResource TextPrimary}" CaretBrush="{DynamicResource TextPrimary}"
+                                             FontSize="12" Margin="26,0,30,0" Padding="0,6"
+                                             VerticalAlignment="Center" ToolTip="输入内容搜索哪天有记录"
+                                             TextChanged="SearchBox_TextChanged"/>
+                                    <Button x:Name="calBtn" Content="📅" Style="{StaticResource CaptionBtn}"
+                                            FontSize="12" Padding="4,0" Margin="0,0,3,0" HorizontalAlignment="Right"
+                                            ToolTip="切换日期 / 年月筛选" Click="DateBtn_Click"/>
+                                </Grid>
+                            </Border>
+                            <!-- 搜索结果 -->
+                            <ScrollViewer Grid.Row="1" x:Name="searchResultsWrap" Visibility="Collapsed"
+                                          MaxHeight="220" VerticalScrollBarVisibility="Auto"
+                                          FocusVisualStyle="{x:Null}" IsTabStop="False">
+                                <StackPanel x:Name="searchResults"/>
+                            </ScrollViewer>
+                            <!-- 分区标题：速记笔记（可折叠） -->
+                            <Grid Grid.Row="2" Margin="10,2,10,4">
+                                <TextBlock Text="速记笔记" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button x:Name="dateToggleBtn" Content="▾" Style="{StaticResource NavToolBtn}"
+                                            FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开速记笔记"
+                                            Click="DateToggleBtn_Click"/>
+                                    <Button x:Name="newTodayBtn" Content="＋" Style="{StaticResource NavToolBtn}"
+                                            FontSize="13" Padding="5,0" Width="22" ToolTip="新建今天的一篇日记（yyyy-MM-dd-N）"
+                                            Click="NewTodayBtn_Click"/>
+                                </StackPanel>
+                            </Grid>
+                            <!-- 速记笔记限高一半独立滚动；便签紧跟日期列表，下方留弹性空白 -->
+                            <Grid Grid.Row="3" x:Name="listArea" Margin="0,0,0,2">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <!-- 速记笔记：独立滚动条，最多占一半 -->
+                                <ScrollViewer Grid.Row="0" x:Name="dateScroll" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              FocusVisualStyle="{x:Null}" IsTabStop="False">
+                                    <StackPanel x:Name="dateList"/>
+                                </ScrollViewer>
+                                <!-- 便签：紧跟日期列表下方，标题常驻 + 列表 -->
+                                <StackPanel Grid.Row="1" x:Name="stickySection">
+                                    <Border x:Name="sectionDivider" Height="1" Background="{DynamicResource Divider}"
+                                            Margin="10,4,10,6"/>
+                                    <Grid Margin="10,0,10,4">
+                                        <TextBlock Text="便签" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button x:Name="stickyToggleBtn" Content="▾" Style="{StaticResource NavToolBtn}"
+                                                    FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开便签"
+                                                    Click="StickyToggleBtn_Click"/>
+                                            <Button x:Name="newStickyBtn" Content="＋" Style="{StaticResource NavToolBtn}"
+                                                    FontSize="13" Padding="5,0" Width="22" ToolTip="新建便签"
+                                                    Click="NewStickyBtn_Click"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <ScrollViewer x:Name="stickyScroll" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  FocusVisualStyle="{x:Null}" IsTabStop="False">
+                                        <StackPanel x:Name="stickyList"/>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                    <!-- 侧栏中间显隐把手：始终可见，收起后也能点它展开 -->
+                    <!-- 不再额外画 1px 竖线：navPanel 自身右边框已承担分区，避免旁边出现突兀白线 -->
+                    <Grid Grid.Column="1" x:Name="navSplitter" Width="16" Background="Transparent">
+                        <Button x:Name="navHandleBtn" Style="{StaticResource NavHandleBtn}"
+                                Width="16" Height="44" Padding="0" VerticalAlignment="Center"
+                                Click="NavToggleBtn_Click" ToolTip="隐藏侧栏"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                            <TextBlock x:Name="navToggleArrow" Text="‹" FontSize="15" FontWeight="Bold"
+                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                       VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Button>
+                    </Grid>
+
+                    <!-- 笔记本编辑区（富文本：图片 / 超链接） -->
+                    <RichTextBox x:Name="noteBox" Grid.Column="2"
                              AcceptsReturn="True"
                              Background="Transparent" BorderThickness="0"
                              Foreground="{DynamicResource NoteText}"
@@ -152,6 +258,7 @@
                              PreviewKeyDown="NoteBox_PreviewKeyDown"
                              KeyUp="NoteBox_KeyUp"
                              TextChanged="NoteBox_TextChanged"
+                             SelectionChanged="NoteBox_SelectionChanged"
                              ContextMenuOpening="NoteBox_ContextMenuOpening">
                     <RichTextBox.ContextMenu>
                         <ContextMenu x:Name="noteMenu" Style="{StaticResource NoteContextMenu}">
@@ -173,6 +280,7 @@
                         </ContextMenu>
                     </RichTextBox.ContextMenu>
                 </RichTextBox>
+                </Grid>
             </Grid>
         </Border>
 

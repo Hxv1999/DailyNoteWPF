@@ -9,6 +9,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
@@ -30,6 +31,7 @@ namespace DailyNote
         private DispatcherTimer linkTimer;
         private DispatcherTimer syncTimer;
         private string lastHxUpdated = "";
+        private string lastKeysSignature = "";
         private bool applyingRemote;
         private bool pinned = true;
         private bool loadingFile;
@@ -39,6 +41,18 @@ namespace DailyNote
         private string currentKey;
         private DateTime currentDate;
         private DateTime lastSystemDay = DateTime.Today;
+
+        // 左侧导航：便签模式（currentStickyId != null 时编辑区显示便签而非某天笔记）
+        private string currentStickyId;
+        private List<Store.Sticky> stickies = new List<Store.Sticky>();
+        private string lastStickiesUpdated = "";
+        private bool navCollapsed;
+        private const double NavExpandedWidth = 186;
+        private bool dateSectionCollapsed;
+        private bool stickySectionCollapsed;
+        private int filterYear;
+        private int filterMonth;
+        private bool suppressSearch;
         private System.Windows.Forms.NotifyIcon trayIcon;
         private Hyperlink rightClickedLink;
 
@@ -52,10 +66,6 @@ namespace DailyNote
 
         // 格式工具栏：同步选中文本的格式状态时避免回写触发的递归
         private bool syncingFormat;
-
-        // 格式刷：捕获源文字的格式属性，进入待套用状态后再应用到目标选区
-        private readonly Dictionary<DependencyProperty, object> brushProps = new Dictionary<DependencyProperty, object>();
-        private bool brushActive;
 
         // 单实例激活消息（第二实例发来后由主窗口恢复显示，包括从托盘恢复）
         public const int WM_RESTORE = 0x0400 + 120;
@@ -72,6 +82,8 @@ namespace DailyNote
             AddHandler(Hyperlink.ClickEvent, new RoutedEventHandler(NoteBox_LinkClick));
 
             cfg = Store.Load();
+            ApplyDefaultFont();
+            RestoreWindowBounds();
             ShowInTaskbar = true;
             InitTray();
 
@@ -79,6 +91,7 @@ namespace DailyNote
             Loaded += MainWindow_Loaded;
             Closing += MainWindow_Closing;
             StateChanged += MainWindow_StateChanged;
+            SizeChanged += MainWindow_SizeChanged;
 
             // saveTimer 必须先建好：下面给 noteBox 赋值会触发 TextChanged
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
@@ -109,6 +122,12 @@ namespace DailyNote
             verBtn.Content = "v" + UpdateService.DisplayVersion;
             InitFormatBar();
             ApplyTheme();
+
+            // 便签与左侧导航
+            stickies = Store.LoadStickies(cfg);
+            lastStickiesUpdated = Store.StickiesUpdated(cfg);
+            RenderDateList();
+            RenderStickyList();
         }
 
         /// <summary>初始化格式工具栏：系统已安装字体（中文名+字体预览）+ 常用字号 + 取色板。</summary>
@@ -135,8 +154,10 @@ namespace DailyNote
                     .ThenBy(x => x.Display, StringComparer.CurrentCulture)
                     .ToList();
                 fontBox.ItemsSource = fonts;
+                string wanted = DefaultFontSource(cfg.default_font);
                 fontBox.SelectedItem = fonts.FirstOrDefault(x =>
-                    x.Source.Equals("Microsoft YaHei UI", StringComparison.OrdinalIgnoreCase))
+                    x.Source.Equals(wanted, StringComparison.OrdinalIgnoreCase))
+                    ?? fonts.FirstOrDefault(x => x.Source.Equals("Microsoft YaHei UI", StringComparison.OrdinalIgnoreCase))
                     ?? fonts.FirstOrDefault(x => x.Source.Equals("Microsoft YaHei", StringComparison.OrdinalIgnoreCase))
                     ?? fonts.FirstOrDefault();
             }
@@ -148,6 +169,29 @@ namespace DailyNote
             BuildPalette(fontPalette, true);
             BuildPalette(bgPalette, false);
             syncingFormat = false;
+        }
+
+        /// <summary>设置里的默认字体值可能带 CSS 回退列表（如 "Microsoft YaHei, sans-serif"），WPF 只取第一项。</summary>
+        private static string DefaultFontSource(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return "Microsoft YaHei UI";
+            return value.Split(',')[0].Trim().Trim('"');
+        }
+
+        /// <summary>把设置里的默认字体应用到编辑器（已有显式字体的文字不受影响）。</summary>
+        private void ApplyDefaultFont()
+        {
+            if (noteBox == null) return;
+            string wanted = DefaultFontSource(cfg.default_font);
+            try { noteBox.FontFamily = new FontFamily(wanted); }
+            catch { noteBox.FontFamily = new FontFamily("Microsoft YaHei UI"); }
+            if (fontBox == null || !(fontBox.ItemsSource is IEnumerable<FontItem> items)) return;
+            var hit = items.FirstOrDefault(x => x.Source.Equals(DefaultFontSource(cfg.default_font), StringComparison.OrdinalIgnoreCase));
+            if (hit == null) return;
+            bool old = syncingFormat;
+            syncingFormat = true;
+            fontBox.SelectedItem = hit;
+            syncingFormat = old;
         }
 
         /// <summary>取系统字体的本地化名称：中文系统下优先 zh-CN / zh-*，没有则用字体原名。</summary>
@@ -233,6 +277,71 @@ namespace DailyNote
             if (noteBox == null) return;
             noteBox.Selection.ApplyPropertyValue(prop, value);
             MarkEdited();
+            // 格式改变后立刻刷新工具栏（SelectionChanged 在程序化改格式时不一定触发）
+            if (!syncingFormat) NoteBox_SelectionChanged(null, null);
+        }
+
+        /// <summary>
+        /// 像 Word 一样：光标/选区变化时，把工具区同步为所选文本的实际样式
+        /// （字体、字号、加粗、下划线、字体色、背景色）。
+        /// </summary>
+        private void NoteBox_SelectionChanged(object sender, RoutedEventArgs e)
+        {
+            if (noteBox == null || fontBox == null || sizeBox == null) return;
+            syncingFormat = true;
+            try
+            {
+                var sel = noteBox.Selection;
+
+                // 字号：取选区字号（UnsetValue 时用编辑器默认字号兜底），映射到下拉里最接近的一项
+                object sizeObj = sel.GetPropertyValue(TextElement.FontSizeProperty);
+                double sizeD = sizeObj is double sd && sd > 0 ? sd : noteBox.FontSize;
+                if (sizeD > 0)
+                {
+                    double best = sizeD, bestD = double.MaxValue;
+                    foreach (var item in sizeBox.ItemsSource)
+                    {
+                        if (item is double d)
+                        {
+                            double diff = Math.Abs(d - sizeD);
+                            if (diff < bestD) { bestD = diff; best = d; }
+                        }
+                    }
+                    sizeBox.SelectedItem = best;
+                }
+
+                // 字体：按字体名匹配下拉项（UnsetValue 时用编辑器默认字体兜底）
+                object famObj = sel.GetPropertyValue(TextElement.FontFamilyProperty);
+                FontFamily fam = famObj is FontFamily ff ? ff : noteBox.FontFamily;
+                if (fam != null)
+                {
+                    string src = fam.Source;
+                    var match = (fontBox.ItemsSource as IEnumerable<FontItem>)?
+                        .FirstOrDefault(x => x.Source.Equals(src, StringComparison.OrdinalIgnoreCase));
+                    if (match != null) fontBox.SelectedItem = match;
+                }
+
+                // 加粗：选区字重 >= Bold 时高亮
+                object weightObj = sel.GetPropertyValue(TextElement.FontWeightProperty);
+                bool isBold = weightObj is FontWeight fw && fw.ToOpenTypeWeight() >= FontWeights.Bold.ToOpenTypeWeight();
+                boldBtn.Tag = isBold ? "active" : null;
+
+                // 下划线：选区带 Underline 装饰时高亮
+                object decoObj = sel.GetPropertyValue(Inline.TextDecorationsProperty);
+                bool isUnderline = decoObj is TextDecorationCollection decos &&
+                                   decos.Any(td => td.Location == TextDecorationLocation.Underline);
+                underlineBtn.Tag = isUnderline ? "active" : null;
+
+                // 字体色 / 背景色：同步取色条颜色（UnsetValue 时保持原色条，不误改）
+                object fgObj = sel.GetPropertyValue(TextElement.ForegroundProperty);
+                if (fgObj is SolidColorBrush fgBrush)
+                    fontColorSwatch.Background = new SolidColorBrush(fgBrush.Color);
+                object bgObj = sel.GetPropertyValue(TextElement.BackgroundProperty);
+                if (bgObj is SolidColorBrush bgBrush)
+                    bgColorSwatch.Background = new SolidColorBrush(bgBrush.Color);
+            }
+            catch { }
+            finally { syncingFormat = false; }
         }
 
         /// <summary>格式变化后触发保存与撤销快照（ApplyPropertyValue 不一定触发 TextChanged）。</summary>
@@ -281,6 +390,7 @@ namespace DailyNote
             noteBox.Focus();
             EditingCommands.ToggleUnderline.Execute(null, noteBox);
             MarkEdited();
+            NoteBox_SelectionChanged(null, null);
         }
 
         private void FontColorBtn_Click(object sender, RoutedEventArgs e)
@@ -323,75 +433,21 @@ namespace DailyNote
             bgColorSwatch.Background = new SolidColorBrush(c);
         }
 
-        // ---------- 格式刷 ----------
-        /// <summary>
-        /// 格式刷两段式：第一次点击捕获当前选区（无选区取光标处）的字符格式并高亮按钮；
-        /// 再选中目标文字点第二次即套用，套用后自动退出；Esc 取消待套用状态。
-        /// </summary>
-        private void FormatBrushBtn_Click(object sender, RoutedEventArgs e)
-        {
-            if (!brushActive)
-            {
-                // 捕获源格式：只取有值的属性，UnsetValue 不记录（避免把目标清成默认值）
-                brushProps.Clear();
-                CaptureBrushProperty(TextElement.FontFamilyProperty);
-                CaptureBrushProperty(TextElement.FontSizeProperty);
-                CaptureBrushProperty(TextElement.FontWeightProperty);
-                CaptureBrushProperty(TextElement.FontStyleProperty);
-                CaptureBrushProperty(TextElement.ForegroundProperty);
-                CaptureBrushProperty(TextElement.BackgroundProperty);
-                CaptureBrushProperty(Inline.TextDecorationsProperty);
-                brushActive = true;
-                SetBrushButtonActive(true);
-                noteBox.Focus();
-            }
-            else
-            {
-                // 套用到当前选区
-                foreach (var kv in brushProps)
-                    noteBox.Selection.ApplyPropertyValue(kv.Key, kv.Value);
-                brushActive = false;
-                SetBrushButtonActive(false);
-                MarkEdited();
-            }
-        }
-
-        private void CaptureBrushProperty(DependencyProperty prop)
-        {
-            object v = noteBox.Selection.GetPropertyValue(prop);
-            if (v != null && v != DependencyProperty.UnsetValue)
-                brushProps[prop] = v;
-        }
-
-        private void SetBrushButtonActive(bool active)
-        {
-            formatBrushBtn.Background = active
-                ? (Brush)Application.Current.Resources["NavSelBg"]
-                : Brushes.Transparent;
-            formatBrushBtn.ToolTip = active
-                ? "已取格式：选中目标文字后再点一次套用（Esc 取消）"
-                : "格式刷：先选中文字点此按钮，再选中目标文字套用格式（Esc 取消）";
-        }
-
-        private void CancelBrush()
-        {
-            if (!brushActive) return;
-            brushActive = false;
-            brushProps.Clear();
-            SetBrushButtonActive(false);
-        }
-
         // ---------- 每日文件 / 日期切换 ----------
-        private void OpenToday(bool notify) { OpenDate(DateTime.Today, notify); }
+        private void OpenToday(bool notify) { OpenNote(Store.NoteKeyFor(DateTime.Today, 0), notify); }
 
-        /// <summary>打开指定日期的笔记；内容与光标都按各自的日期文件独立保存。</summary>
-        private void OpenDate(DateTime date, bool notify)
+        private void OpenDate(DateTime date, bool notify) { OpenNote(Store.NoteKeyFor(date, 0), notify); }
+
+        /// <summary>打开指定笔记键（yyyy-MM-dd 或 yyyy-MM-dd-N）；内容与光标都按各自文件独立保存。</summary>
+        private void OpenNote(string key, bool notify)
         {
+            if (!Store.IsNoteKey(key)) return;
             SaveCurrent();
 
-            currentDate = date.Date;
-            currentKey = Store.FileNameFor(currentDate);
-            currentFile = Store.FilePathFor(cfg, currentDate);
+            currentStickyId = null;   // 切回"按日期"模式
+            currentKey = key;
+            currentDate = Store.DateOfKey(key).Date;
+            currentFile = Store.FilePathFor(cfg, key);
             if (currentDate == DateTime.Today) Store.EnsureTodayFile(cfg, currentFile);
 
             loadingFile = true;
@@ -403,30 +459,460 @@ namespace DailyNote
             saveTimer.Stop();
             ResetUndoStack();
             lastHxUpdated = Store.HxUpdated(currentFile);
+            noteBox.IsEnabled = true;
 
             if (dateBtn != null)
             {
-                dateBtn.Content = currentDate.ToString("MM-dd") + " ▾";
-                dateBtn.ToolTip = "当前显示 " + currentDate.ToString("yyyy-MM-dd") + "，点击切换日期";
+                int idx = Store.IndexOfKey(key);
+                dateBtn.Content = currentDate.ToString("MM-dd") + (idx > 0 ? " #" + idx : "") + " ▾";
+                dateBtn.ToolTip = "当前显示 " + key + "，点击切换日期";
             }
-            if (notify) ShowToast("已切换到 " + currentDate.ToString("yyyy-MM-dd"));
+            RenderDateList();
+            RenderStickyList();
+            if (notify) ShowToast("已切换到 " + key);
         }
 
         private void DateBtn_Click(object sender, RoutedEventArgs e)
         {
             SaveCurrent();
-            var dlg = new DateSwitchWindow(cfg, Store.ListRecordedDates(cfg), currentDate)
+            var dlg = new DateSwitchWindow(cfg, Store.ListRecordedDates(cfg), currentDate, filterYear, filterMonth)
             {
                 Owner = this
             };
-            if (dlg.ShowDialog() == true && dlg.SelectedDate.HasValue)
+            bool? result = dlg.ShowDialog();
+            filterYear = dlg.FilterYear;
+            filterMonth = dlg.FilterMonth;
+            RenderDateList();
+            if (result == true && dlg.SelectedDate.HasValue)
                 OpenDate(dlg.SelectedDate.Value, true);
+        }
+
+        // ========== 左侧导航：日期列表 / 便签 / 搜索 / 年月筛选 ==========
+
+        private Button MakeNavItem(string text, string tooltip, bool active, RoutedEventHandler click)
+        {
+            var b = new Button
+            {
+                Style = (Style)Application.Current.Resources["NavItemBtn"],
+                Content = text,
+                ToolTip = tooltip,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                // 选中态交给样式的 Tag trigger（DynamicResource 绑定），切换主题时自动刷新
+                Tag = active ? "active" : null
+            };
+            b.Click += click;
+            return b;
+        }
+
+        /// <summary>渲染历史日记列表；同一天可有多篇 yyyy-MM-dd-N，按当前年月筛选。</summary>
+        private void RenderDateList()
+        {
+            if (dateList == null) return;
+            dateList.Children.Clear();
+            foreach (string key in Store.ListRecordedKeys(cfg))
+            {
+                DateTime d = Store.DateOfKey(key);
+                if (filterYear > 0 && d.Year != filterYear) continue;
+                if (filterMonth > 0 && d.Month != filterMonth) continue;
+                bool active = currentStickyId == null && key == currentKey;
+                string label = key + (d.Date == DateTime.Today ? "  今天" : "");
+                string captured = key;
+                var b = MakeNavItem(label, "打开 " + key + "（右键：删除 / 调整时间）", active,
+                    (s, e) => OpenNote(captured, true));
+                var cm = new ContextMenu { Style = (Style)Application.Current.Resources["NoteContextMenu"] };
+                var move = new MenuItem { Header = "调整时间…" };
+                move.Click += (s, e) => AdjustNoteTime(captured);
+                var del = new MenuItem { Header = "删除这篇" };
+                del.Click += (s, e) => DeleteNoteItem(captured);
+                cm.Items.Add(move); cm.Items.Add(del);
+                b.ContextMenu = cm;
+                dateList.Children.Add(b);
+            }
+            lastKeysSignature = KeysSignature();
+        }
+
+        /// <summary>调整某篇笔记的日期：用日历选新日期，冲突时自动顺延序号，绝不删除目标日期已有笔记。</summary>
+        private void AdjustNoteTime(string key)
+        {
+            if (!Store.IsNoteKey(key)) return;
+            var dlg = new DateSwitchWindow(cfg, Store.ListRecordedDates(cfg), Store.DateOfKey(key), filterYear, filterMonth, true)
+            {
+                Owner = this,
+                Title = "调整时间 · " + key
+            };
+            if (dlg.ShowDialog() != true || !dlg.SelectedDate.HasValue) return;
+            DateTime newDate = dlg.SelectedDate.Value.Date;
+            if (newDate == Store.DateOfKey(key).Date) return;
+            SaveCurrent();
+            string newKey = Store.MoveNote(cfg, key, newDate);
+            if (newKey == key) { ShowToast("调整失败：目标日期已有同名笔记"); return; }
+            if (currentKey == key)
+            {
+                // 关键：移动的是当前打开的笔记。MoveNote 已删除旧文件，
+                // 不能再走 OpenNote（它开头的 SaveCurrent 会用旧 currentFile 把 -1 重新写回来）。
+                // 直接把当前上下文切到新键，文档内容与光标都保留。
+                currentKey = newKey;
+                currentFile = Store.FilePathFor(cfg, newKey);
+                currentDate = Store.DateOfKey(newKey).Date;
+                Store.SaveCaret(cfg, newKey, RichText.GetOffset(noteBox.Document, noteBox.CaretPosition));
+                lastHxUpdated = Store.HxUpdated(currentFile);
+                if (dateBtn != null)
+                {
+                    int idx = Store.IndexOfKey(newKey);
+                    dateBtn.Content = currentDate.ToString("MM-dd") + (idx > 0 ? " #" + idx : "") + " ▾";
+                    dateBtn.ToolTip = "当前显示 " + newKey + "，点击切换日期";
+                }
+                RenderDateList();
+                RenderStickyList();
+            }
+            else
+            {
+                RenderDateList();
+                if (searchBox != null && !string.IsNullOrWhiteSpace(searchBox.Text)) RenderSearchResults(searchBox.Text);
+            }
+            ShowToast("已调整到 " + newKey);
+        }
+
+        /// <summary>删除某篇笔记（含确认）。若删的是当前打开的，切回今天。</summary>
+        private void DeleteNoteItem(string key)
+        {
+            if (!Store.IsNoteKey(key)) return;
+            var confirm = new ConfirmWindow(cfg, "确定删除「" + key + "」吗？此操作不可撤销。") { Owner = this };
+            if (confirm.ShowDialog() != true) return;
+            bool wasCurrent = currentStickyId == null && currentKey == key;
+            Store.DeleteNote(cfg, key);
+            if (wasCurrent) OpenToday(true);
+            else RenderDateList();
+            if (searchBox != null && !string.IsNullOrWhiteSpace(searchBox.Text)) RenderSearchResults(searchBox.Text);
+            ShowToast("已删除 " + key);
+        }
+
+        private string KeysSignature()
+        {
+            return string.Join("\u0001", Store.ListRecordedKeys(cfg));
+        }
+
+        /// <summary>渲染便签列表：单击打开、右键重命名/删除。</summary>
+        private void RenderStickyList()
+        {
+            if (stickyList == null) return;
+            stickyList.Children.Clear();
+            foreach (var st in stickies)
+            {
+                bool active = currentStickyId == st.id;
+                var b = MakeNavItem("📌 " + st.name, "打开便签：" + st.name, active,
+                    (s, e) => OpenSticky(st.id));
+                var cm = new ContextMenu
+                {
+                    Style = (Style)Application.Current.Resources["NoteContextMenu"]
+                };
+                var rn = new MenuItem { Header = "重命名" };
+                rn.Click += (s, e) => RenameSticky(st.id);
+                var del = new MenuItem { Header = "删除" };
+                del.Click += (s, e) => DeleteSticky(st.id);
+                cm.Items.Add(rn); cm.Items.Add(del);
+                b.ContextMenu = cm;
+                stickyList.Children.Add(b);
+            }
+        }
+
+        private void DateToggleBtn_Click(object sender, RoutedEventArgs e)
+        {
+            dateSectionCollapsed = !dateSectionCollapsed;
+            dateToggleBtn.Content = dateSectionCollapsed ? "▸" : "▾";
+            dateToggleBtn.ToolTip = dateSectionCollapsed ? "展开速记笔记" : "收起速记笔记";
+            AnimateScrollViewerHeight(dateScroll, dateSectionCollapsed);
+            UpdateSectionDivider();
+        }
+
+        private void StickyToggleBtn_Click(object sender, RoutedEventArgs e)
+        {
+            stickySectionCollapsed = !stickySectionCollapsed;
+            stickyToggleBtn.Content = stickySectionCollapsed ? "▸" : "▾";
+            stickyToggleBtn.ToolTip = stickySectionCollapsed ? "展开便签" : "收起便签";
+            AnimateScrollViewerHeight(stickyScroll, stickySectionCollapsed);
+            UpdateSectionDivider();
+        }
+
+        /// <summary>
+        /// 对滚动视图做像素高度动画：收起时压到 0，展开时恢复到内容自然高度（不超过 MaxHeight）。
+        /// 用 ScrollViewer 的 Height 做 DoubleAnimation，动画结束后回到 NaN 让内容自适应，
+        /// 这样窗口缩放、内容增减都能正确响应，且不会像 GridLength 动画那样卡死在 0。
+        /// </summary>
+        private void AnimateScrollViewerHeight(ScrollViewer sv, bool collapse)
+        {
+            if (sv == null) return;
+            sv.BeginAnimation(FrameworkElement.HeightProperty, null);
+
+            double from, to;
+            if (collapse)
+            {
+                from = sv.ActualHeight > 0 ? sv.ActualHeight : sv.DesiredSize.Height;
+                to = 0;
+            }
+            else
+            {
+                sv.Visibility = Visibility.Visible;
+                sv.Height = double.NaN;
+                sv.UpdateLayout();
+                double natural = sv.ActualHeight > 0 ? sv.ActualHeight : sv.DesiredSize.Height;
+                double max = sv.MaxHeight < double.PositiveInfinity ? sv.MaxHeight : natural;
+                to = Math.Min(natural, max);
+                from = 0;
+                sv.Height = 0;
+            }
+
+            var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(190))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            anim.Completed += (s, e) =>
+            {
+                sv.BeginAnimation(FrameworkElement.HeightProperty, null);
+                sv.Height = double.NaN;
+                if (collapse) sv.Visibility = Visibility.Collapsed;
+            };
+            sv.BeginAnimation(FrameworkElement.HeightProperty, anim);
+        }
+
+        /// <summary>速记笔记最多占列表区一半高度，超出部分独立滚动。</summary>
+        private void UpdateDateScrollMaxHeight()
+        {
+            if (dateScroll == null || listArea == null) return;
+            double avail = Math.Max(80, listArea.ActualHeight);
+            dateScroll.MaxHeight = Math.Max(80, avail * 0.5);
+        }
+
+        /// <summary>带动画收起/展开速记笔记或便签分组：对面板高度做插值，结束后回到 Auto。</summary>
+        private void AnimateSection(StackPanel panel, bool collapse)
+        {
+            if (panel == null) return;
+            panel.BeginAnimation(FrameworkElement.HeightProperty, null);
+
+            double from, to;
+            if (collapse)
+            {
+                from = panel.ActualHeight > 0 ? panel.ActualHeight : panel.DesiredSize.Height;
+                to = 0;
+            }
+            else
+            {
+                panel.Visibility = Visibility.Visible;
+                panel.Height = double.NaN;
+                panel.UpdateLayout();
+                from = 0;
+                to = panel.ActualHeight > 0 ? panel.ActualHeight : panel.DesiredSize.Height;
+                panel.Height = from;
+            }
+
+            var anim = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(190))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            anim.Completed += (s, e) =>
+            {
+                panel.BeginAnimation(FrameworkElement.HeightProperty, null);
+                panel.Height = double.NaN;
+                if (collapse) panel.Visibility = Visibility.Collapsed;
+            };
+            panel.BeginAnimation(FrameworkElement.HeightProperty, anim);
+        }
+
+        private void UpdateSectionDivider()
+        {
+            if (sectionDivider == null) return;
+            sectionDivider.Visibility = (dateSectionCollapsed && stickySectionCollapsed)
+                ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        /// <summary>带动画显示 / 隐藏左侧导航栏；列宽跟随 navPanel.Width 自动变化。</summary>
+        private void ToggleNav()
+        {
+            if (navPanel == null) return;
+            double target = navCollapsed ? NavExpandedWidth : 0;
+            navCollapsed = !navCollapsed;
+
+            navPanel.IsHitTestVisible = !navCollapsed;
+            double current = navPanel.ActualWidth;
+            navPanel.BeginAnimation(FrameworkElement.WidthProperty, null);
+            navPanel.Width = current;
+            var anim = new DoubleAnimation(current, target, TimeSpan.FromMilliseconds(220))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            // 把手始终可见，收起后靠它重新展开，因此不再隐藏分隔条
+            navSplitter.Visibility = Visibility.Visible;
+            navPanel.BeginAnimation(FrameworkElement.WidthProperty, anim);
+            if (navHandleBtn != null) navHandleBtn.ToolTip = navCollapsed ? "显示侧栏" : "隐藏侧栏";
+            if (navToggleArrow != null) navToggleArrow.Text = navCollapsed ? "›" : "‹";
+        }
+
+        private void NavToggleBtn_Click(object sender, RoutedEventArgs e) { ToggleNav(); }
+
+        private void NewTodayBtn_Click(object sender, RoutedEventArgs e)
+        {
+            SaveCurrent();
+            int idx = Store.NextIndexForDate(cfg, DateTime.Today);
+            string key = Store.NoteKeyFor(DateTime.Today, idx);
+            Store.CreateEmptyNote(cfg, key);
+            OpenNote(key, true);
+            if (searchBox != null) { suppressSearch = true; searchBox.Text = ""; suppressSearch = false; }
+            if (searchResultsWrap != null) searchResultsWrap.Visibility = Visibility.Collapsed;
+        }
+
+        private void NavSplitter_Click(object sender, MouseButtonEventArgs e)
+        {
+            ToggleNav();
+        }
+
+        // ---------- 搜索 ----------
+        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (searchHint != null)
+                searchHint.Visibility = string.IsNullOrEmpty(searchBox.Text) ? Visibility.Visible : Visibility.Collapsed;
+            if (suppressSearch || searchResults == null) return;
+            string q = searchBox.Text.Trim();
+            RenderSearchResults(q);
+        }
+
+        private void RenderSearchResults(string q)
+        {
+            searchResults.Children.Clear();
+            if (string.IsNullOrEmpty(q))
+            {
+                searchResultsWrap.Visibility = Visibility.Collapsed;
+                return;
+            }
+            var hits = Store.SearchNotes(cfg, q);
+            searchResultsWrap.Visibility = Visibility.Visible;
+            if (hits.Count == 0)
+            {
+                searchResults.Children.Add(new TextBlock
+                {
+                    Text = "  未找到匹配记录",
+                    FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextMuted"],
+                    Margin = new Thickness(10, 4, 4, 4)
+                });
+                return;
+            }
+            var head = new TextBlock
+            {
+                Text = string.Format("  找到 {0} 篇：", hits.Count),
+                FontSize = 10.5, Foreground = (Brush)Application.Current.Resources["TextMuted"],
+                Margin = new Thickness(10, 4, 4, 2)
+            };
+            searchResults.Children.Add(head);
+            foreach (var hit in hits)
+            {
+                string key = hit.Key;
+                if (!Store.IsNoteKey(key)) continue;
+                var sp = new StackPanel { Margin = new Thickness(6, 1, 6, 1) };
+                var title = new TextBlock
+                {
+                    Text = key, FontSize = 11.5, FontWeight = FontWeights.SemiBold,
+                    Foreground = (Brush)Application.Current.Resources["Accent"]
+                };
+                var snip = new TextBlock
+                {
+                    Text = hit.Value, FontSize = 10, TextTrimming = TextTrimming.CharacterEllipsis,
+                    Foreground = (Brush)Application.Current.Resources["TextSecondary"]
+                };
+                sp.Children.Add(title); sp.Children.Add(snip);
+                var b = new Button
+                {
+                    Content = sp, HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+                    Padding = new Thickness(6, 5, 6, 5), Cursor = Cursors.Hand, FocusVisualStyle = null
+                };
+                string captured = key;
+                b.Click += (s, e) => OpenNote(captured, true);
+                searchResults.Children.Add(b);
+            }
+        }
+
+        // ---------- 便签 ----------
+        private void NewStickyBtn_Click(object sender, RoutedEventArgs e)
+        {
+            SaveCurrent();
+            var dlg = new InputDialog("新建便签", "便签名称：", "未命名便签") { Owner = this };
+            if (dlg.ShowDialog() != true) return;
+            string name = string.IsNullOrWhiteSpace(dlg.InputText) ? "未命名便签" : dlg.InputText.Trim();
+            var st = new Store.Sticky
+            {
+                id = Guid.NewGuid().ToString("N"),
+                name = name,
+                html = "", text = "",
+                updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss")
+            };
+            stickies.Add(st);
+            lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+            OpenSticky(st.id);
+        }
+
+        private void OpenSticky(string id)
+        {
+            SaveCurrent();
+            var st = stickies.FirstOrDefault(x => x.id == id);
+            if (st == null) return;
+            currentStickyId = id;
+            loadingFile = true;
+            if (string.IsNullOrEmpty(st.html))
+            {
+                var pd = new FlowDocument();
+                RichText.SetPlainText(pd, st.text);
+                noteBox.Document = pd;
+            }
+            else noteBox.Document = RichText.FromHtml(st.html);
+            loadingFile = false;
+            lastText = RichText.GetText(noteBox.Document);
+            saveTimer.Stop();
+            ResetUndoStack();
+            if (dateBtn != null) dateBtn.Content = "📌 " + st.name;
+            RenderStickyList(); RenderDateList();
+        }
+
+        private void RenameSticky(string id)
+        {
+            var st = stickies.FirstOrDefault(x => x.id == id);
+            if (st == null) return;
+            var dlg = new InputDialog("重命名便签", "便签名称：", st.name) { Owner = this };
+            if (dlg.ShowDialog() != true) return;
+            st.name = string.IsNullOrWhiteSpace(dlg.InputText) ? st.name : dlg.InputText.Trim();
+            st.updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+            lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+            RenderStickyList();
+            if (currentStickyId == id && dateBtn != null) dateBtn.Content = "📌 " + st.name;
+        }
+
+        private void DeleteSticky(string id)
+        {
+            var st = stickies.FirstOrDefault(x => x.id == id);
+            if (st == null) return;
+            var confirm = new ConfirmWindow(cfg, "确定删除便签「" + st.name + "」吗？此操作不可撤销。") { Owner = this };
+            if (confirm.ShowDialog() != true) return;
+            stickies.Remove(st);
+            lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+            if (currentStickyId == id) OpenToday(true);
+            else RenderStickyList();
         }
 
         private void SaveCurrent()
         {
             saveTimer.Stop();
-            if (loadingFile || currentFile == null) return;
+            if (loadingFile || noteBox.Document == null) return;
+            if (currentStickyId != null)
+            {
+                // 便签模式：把编辑区内容写回对应便签
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                if (st == null) return;
+                st.html = RichText.ToHtml(noteBox.Document);
+                st.text = RichText.GetText(noteBox.Document);
+                st.updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+                lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+                return;
+            }
+            if (currentFile == null) return;
             Store.SaveDocument(currentFile, noteBox.Document);
             Store.SaveCaret(cfg, currentKey, RichText.GetOffset(noteBox.Document, noteBox.CaretPosition));
             // 记录自己刚写入的时间戳，避免被下面的轮询误判为"对端改动"。
@@ -441,9 +927,45 @@ namespace DailyNote
         {
             try
             {
-                if (currentFile == null || loadingFile || applyingRemote || imeComposing) return;
-                if (saveTimer.IsEnabled) return;          // 本地还有未保存的编辑，先让它写盘
+                if (loadingFile || applyingRemote || imeComposing || saveTimer.IsEnabled) return;
 
+                // 飞牛端新建 yyyy-MM-dd-N 后，侧栏列表自动刷新（便签模式下也刷新）
+                if (KeysSignature() != lastKeysSignature)
+                {
+                    RenderDateList();
+                    if (searchBox != null && !string.IsNullOrWhiteSpace(searchBox.Text))
+                        RenderSearchResults(searchBox.Text);
+                }
+
+                // 便签模式：检测 stickies.hx 的 updated 是否被飞牛端改过
+                if (currentStickyId != null)
+                {
+                    string sUpdated = Store.StickiesUpdated(cfg);
+                    if (string.IsNullOrEmpty(sUpdated) || sUpdated == lastStickiesUpdated) return;
+                    stickies = Store.LoadStickies(cfg);
+                    lastStickiesUpdated = sUpdated;
+                    var cur = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                    if (cur != null)
+                    {
+                        int sCaret = RichText.GetOffset(noteBox.Document, noteBox.CaretPosition);
+                        applyingRemote = true; loadingFile = true;
+                        if (string.IsNullOrEmpty(cur.html))
+                        {
+                            var pd = new FlowDocument();
+                            RichText.SetPlainText(pd, cur.text);
+                            noteBox.Document = pd;
+                        }
+                        else noteBox.Document = RichText.FromHtml(cur.html);
+                        noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, Math.Min(sCaret, RichText.GetText(noteBox.Document).Length));
+                        loadingFile = false; applyingRemote = false;
+                        lastText = RichText.GetText(noteBox.Document);
+                        ResetUndoStack();
+                    }
+                    RenderStickyList();
+                    return;
+                }
+
+                if (currentFile == null) return;
                 string remote = Store.HxUpdated(currentFile);
                 if (string.IsNullOrEmpty(remote) || remote == lastHxUpdated) return;
 
@@ -462,6 +984,60 @@ namespace DailyNote
             catch { }
         }
 
+        // ---------- 窗口几何状态记忆 ----------
+        /// <summary>启动时恢复上次保存的窗口宽高、位置与最大化状态；异常配置自动回退到居中默认值。</summary>
+        private void RestoreWindowBounds()
+        {
+            try
+            {
+                if (cfg == null) return;
+                Rect work = SystemParameters.WorkArea;
+                double w = cfg.window_width > 0 ? cfg.window_width : Width;
+                double h = cfg.window_height > 0 ? cfg.window_height : Height;
+                w = Math.Max(MinWidth, Math.Min(w, work.Width));
+                h = Math.Max(MinHeight, Math.Min(h, work.Height));
+                Width = w;
+                Height = h;
+
+                if (cfg.window_left.HasValue && cfg.window_top.HasValue)
+                {
+                    double l = cfg.window_left.Value;
+                    double t = cfg.window_top.Value;
+                    const double margin = 60;
+                    if (l + w < work.Left + margin || l > work.Right - margin)
+                        l = work.Left + (work.Width - w) / 2;
+                    if (t + h < work.Top + margin || t > work.Bottom - margin)
+                        t = work.Top + (work.Height - h) / 2;
+                    WindowStartupLocation = WindowStartupLocation.Manual;
+                    Left = l;
+                    Top = t;
+                }
+
+                if (cfg.window_maximized) WindowState = WindowState.Maximized;
+            }
+            catch { }
+        }
+
+        /// <summary>退出时保存窗口几何状态；最大化/最小化时保存还原后的尺寸，避免把全屏尺寸写成普通窗口尺寸。</summary>
+        private void SaveWindowBounds()
+        {
+            try
+            {
+                if (cfg == null) return;
+                Rect r = WindowState == WindowState.Normal
+                    ? new Rect(Left, Top, Width, Height)
+                    : RestoreBounds;
+                if (r.Width <= 0 || r.Height <= 0) return;
+                cfg.window_left = r.Left;
+                cfg.window_top = r.Top;
+                cfg.window_width = r.Width;
+                cfg.window_height = r.Height;
+                cfg.window_maximized = WindowState == WindowState.Maximized;
+                Store.Save(cfg);
+            }
+            catch { }
+        }
+
         private void MainWindow_SourceInitialized(object sender, EventArgs e)
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
@@ -471,12 +1047,20 @@ namespace DailyNote
 
         private void MainWindow_Loaded(object sender, RoutedEventArgs e)
         {
+            MainWindow_StateChanged(this, EventArgs.Empty);
+            UpdateDateScrollMaxHeight();
             noteBox.Focus();
             Topmost = pinned;
         }
 
+        private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateDateScrollMaxHeight();
+        }
+
         private void MainWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            SaveWindowBounds();
             SaveCurrent();
             dayTimer?.Stop();
             linkTimer?.Stop();
@@ -586,14 +1170,6 @@ namespace DailyNote
             // IME 正在处理的按键（拼音、确认候选词）一律放行，绝不拦截或改写文本，
             // 否则会破坏 IME 内部状态导致闪退。
             if (e.Key == Key.ImeProcessed) return;
-
-            // Esc 取消格式刷待套用状态
-            if (e.Key == Key.Escape && brushActive)
-            {
-                CancelBrush();
-                e.Handled = true;
-                return;
-            }
 
             // 自定义撤销/重做：优先于原生 Undo，避免原生栈被代码改写破坏后行为错乱。
             if (e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
@@ -991,6 +1567,7 @@ namespace DailyNote
                 cfg = dlg.Result;
                 Store.Save(cfg);
                 ApplyTheme();
+                ApplyDefaultFont();
                 if (Store.GetDataFolder(cfg) != oldFolder) OpenToday(true);
                 if (RuleSignature(cfg) != oldRule && !string.IsNullOrEmpty(RichText.GetText(noteBox.Document)))
                 {
@@ -1004,6 +1581,7 @@ namespace DailyNote
         {
             noteBox.Focus();
             EditingCommands.ToggleBold.Execute(null, noteBox);
+            NoteBox_SelectionChanged(null, null);
         }
 
         private void MenuUndo_Click(object sender, RoutedEventArgs e) { DoUndo(); }
@@ -1012,6 +1590,7 @@ namespace DailyNote
         {
             noteBox.Focus();
             EditingCommands.ToggleBold.Execute(null, noteBox);
+            NoteBox_SelectionChanged(null, null);
         }
 
         private void CopyBtn_Click(object sender, RoutedEventArgs e)

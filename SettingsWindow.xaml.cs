@@ -64,6 +64,7 @@ namespace DailyNote
                 paper_color = cfg.paper_color,
                 transparency = cfg.transparency,
                 color_mode = cfg.color_mode,
+                default_font = cfg.default_font ?? "",
                 minimize_to_tray = cfg.minimize_to_tray,
                 data_folder = cfg.data_folder ?? "",
                 number_rules = CloneRules(cfg.number_rules),
@@ -75,6 +76,7 @@ namespace DailyNote
             SetColorModeRadio();
             traySwitch.IsChecked = cur.minimize_to_tray;
             alphaSlider.Value = cur.transparency;
+            InitDefaultFontCombo();
             Ui.UseCustomCaption(this, 38, false);
             SourceInitialized += (s, e) => Theme.Apply(cur, this);
             RefreshFolderText();
@@ -104,6 +106,31 @@ namespace DailyNote
         }
 
         // ---------- 外观 ----------
+        /// <summary>默认字体下拉：按 Tag 精确回选，兼容老配置里没有该字段的情况。</summary>
+        private void InitDefaultFontCombo()
+        {
+            string want = cur.default_font ?? "";
+            for (int i = 0; i < defaultFontCombo.Items.Count; i++)
+            {
+                var item = defaultFontCombo.Items[i] as ComboBoxItem;
+                if (item == null) continue;
+                string tag = item.Tag as string ?? "";
+                if (string.Equals(tag, want, StringComparison.OrdinalIgnoreCase))
+                {
+                    defaultFontCombo.SelectedIndex = i;
+                    return;
+                }
+            }
+            defaultFontCombo.SelectedIndex = 0;
+        }
+
+        private void DefaultFontCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (loading || !IsInitialized) return;
+            var item = defaultFontCombo.SelectedItem as ComboBoxItem;
+            cur.default_font = item == null ? "" : (item.Tag as string ?? "");
+        }
+
         private void BuildColorGrid()
         {
             foreach (var kv in Store.PaperColors)
@@ -242,7 +269,7 @@ namespace DailyNote
         private void RefreshFolderText()
         {
             string p = string.IsNullOrWhiteSpace(cur.data_folder)
-                ? "程序所在目录（默认）" : cur.data_folder;
+                ? "程序目录下的 " + Store.DefaultDataFolderName + " 文件夹（默认）" : cur.data_folder;
             folderText.Text = p;
             folderText.ToolTip = p;
         }
@@ -254,7 +281,8 @@ namespace DailyNote
                 Description = "选择每日速记的数据存放文件夹",
                 ShowNewFolderButton = true
             };
-            string start = string.IsNullOrWhiteSpace(cur.data_folder) ? Store.Dir : cur.data_folder;
+            string start = string.IsNullOrWhiteSpace(cur.data_folder)
+                ? Store.GetDataFolder(cur) : cur.data_folder;
             if (Directory.Exists(start)) dlg.SelectedPath = start;
             if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
             {
@@ -584,13 +612,14 @@ namespace DailyNote
             cur = new Store.Settings
             {
                 theme = "acrylic", paper_color = "经典", transparency = 95,
-                color_mode = Theme.Light, minimize_to_tray = true, data_folder = "",
+                color_mode = Theme.Light, default_font = "", minimize_to_tray = true, data_folder = "",
                 number_rules = NumberRule.DefaultRules(), active_rule = 0
             };
             rbAcrylic.IsChecked = true;
             SetColorModeRadio();
             traySwitch.IsChecked = true;
             alphaSlider.Value = 95;
+            InitDefaultFontCombo();
             RefreshFolderText();
             InitRules();
             HighlightColor();

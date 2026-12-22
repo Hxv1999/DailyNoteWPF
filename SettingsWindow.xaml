@@ -389,8 +389,31 @@
                                     </Grid>
                                 </StackPanel>
 
-                                <!-- 窗口行为 -->
+                                <!-- 默认字体：新建笔记/便签的默认字体，工具栏可临时覆盖 -->
                                 <Border Height="1" Background="{DynamicResource Divider}" Margin="0,16,0,14"/>
+                                <StackPanel Margin="0,0,0,12">
+                                    <TextBlock Text="默认字体" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                    <TextBlock Text="打开笔记时使用的字体，可在工具栏临时改成其他字体" FontSize="11"
+                                               Foreground="{DynamicResource TextMuted}" Margin="0,3,0,8"/>
+                                    <ComboBox x:Name="defaultFontCombo" Style="{StaticResource ToolCombo}"
+                                              Height="30" Width="300" HorizontalAlignment="Left"
+                                              SelectionChanged="DefaultFontCombo_SelectionChanged">
+                                        <ComboBoxItem Content="默认字体（微软雅黑 UI）" Tag=""/>
+                                        <ComboBoxItem Content="微软雅黑" Tag="Microsoft YaHei"/>
+                                        <ComboBoxItem Content="宋体" Tag="SimSun"/>
+                                        <ComboBoxItem Content="黑体" Tag="SimHei"/>
+                                        <ComboBoxItem Content="楷体" Tag="KaiTi"/>
+                                        <ComboBoxItem Content="仿宋" Tag="FangSong"/>
+                                        <ComboBoxItem Content="Arial" Tag="Arial"/>
+                                        <ComboBoxItem Content="Times New Roman" Tag="Times New Roman"/>
+                                        <ComboBoxItem Content="Verdana" Tag="Verdana"/>
+                                        <ComboBoxItem Content="Consolas" Tag="Consolas"/>
+                                        <ComboBoxItem Content="Courier New" Tag="Courier New"/>
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <!-- 窗口行为 -->
+                                <Border Height="1" Background="{DynamicResource Divider}" Margin="0,0,0,14"/>
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}"
                                         BorderThickness="1.2" CornerRadius="9" Padding="14,12">
                                     <Grid>
@@ -572,25 +595,61 @@
                                                    Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
-                                <TextBlock Text="一款轻量的每日速记便签，支持 Win11 原生亚克力、类纸配色、自动编号与按日归档。"
+                                <TextBlock Text="每日速记是一款轻量、私有的每日笔记应用：像 Word 一样回车自动编号，支持富文本排版（字体、字号、颜色、加粗下划线）、图片粘贴与网址邮箱超链接；同一天可存多篇，还可建多个命名便签，内容搜索、年月筛选与日历快速定位历史。可结合飞牛同步实现多端同步——Windows 桌面端与飞牛 Web 端共用 .hx 数据格式、双向同步，手机浏览器也能随时记。数据只存在本地，不上传云端；支持深浅主题、纸张配色、透明模式与默认字体，侧栏可折叠。"
                                            FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,14,0,14" TextWrapping="Wrap"/>
 
                                 <!-- 当前版本说明（随版本更新手动维护；下方更新日志来自 GitHub Releases） -->
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.7.7 本次更新" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.8.6 本次更新（Windows）" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 工具栏底色与主体一致、模块间距重新调整；字体下拉显示中文名并像 Word 一样预览"
+                                        <TextBlock Text="· 新增多个命名便签（新建/重命名/删除），独立于按日期的速记，可反复编辑"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 字体色/背景色改为图标+色条+箭头样式；“更多颜色”改为主题化自绘取色器，不再是系统旧对话框"
+                                        <TextBlock Text="· 新增内容搜索：输入关键词即可找出哪天有记录，点击查看"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 工具栏支持系统字体、字号增减/选择、加粗、下划线；两端格式互通不丢失"
+                                        <TextBlock Text="· 日期改为常驻左侧导航栏（历史/便签/搜索），年月筛选移入切换日期窗口"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 修复 Ctrl+Z 撤销失效、图片行回车整行被删；飞牛图片行回车退出编号"
+                                        <TextBlock Text="· 修复空编号行回车不清编号、直接换行的问题；移除格式刷"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 侧栏可动画隐藏/展开；速记笔记与便签可折叠"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 新增记忆上次窗口尺寸、位置与最大化状态，下次打开自动恢复"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 侧栏新建/折叠按钮改为主题强调色高对比样式，纸张主题下也清晰可见"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 「＋今天」改为「＋」：点击新建当天第 N 篇日记（yyyy-MM-dd-N），同一天可多篇并存"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 修复旧版 &lt;font&gt; 便签内容显示为标签原文的问题，自动还原为正常文字与字体"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 速记笔记最多占侧栏一半、超出独立滚动，滚动条跟随主题色；便签始终固定在下方"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 速记笔记/便签的展开收起恢复动画；修复折叠后无法再展开的问题"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 侧栏显隐把手挪到侧栏右边缘垂直中间，收起后仍可见可点；带展开/收起箭头"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 速记笔记右键可删除或调整时间（冲突自动顺延不覆盖）；修复调整到无记录日期后旧笔记残留的问题"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 设置新增「默认字体」：打开笔记即使用选定字体，工具栏仍可临时改字体"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 类纸模式侧栏把手常驻可见；透明模式只调透明度、不再改变侧栏颜色"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 修复导航栏旁多余的白色竖线；透明模式边框改为清晰可见的中性灰"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
