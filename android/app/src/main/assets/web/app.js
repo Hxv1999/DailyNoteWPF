@@ -11,7 +11,7 @@
   /* ---------- 原生桥接（浏览器预览时自动降级） ---------- */
   var BR = window.DnBridge || {
     getInsets: function () { return JSON.stringify({ top: 0, bottom: 0 }); },
-    setGlass: function () {}, setDark: function () {}, toast: function (m) { showToast(m); },
+    setGlass: function () {}, setDark: function () {}, setTransparentNav: function () {}, setAppIcon: function () {}, toast: function (m) { showToast(m); },
     getPref: function (k) { try { return localStorage.getItem('dn_' + k) || ''; } catch (e) { return ''; } },
     setPref: function (k, v) { try { localStorage.setItem('dn_' + k, v); } catch (e) {} },
     apiRequest: null, pickFile: null, saveFile: null
@@ -33,7 +33,7 @@
 
   /* ---------- 设置 ---------- */
   var DEFAULTS = {
-    glass: 'ios', blur: 24, alpha: 62, radius: 22, gloss: 70, ambient: true,
+    glass: 'ios', nav: 'auto', icon: 'light', blur: 24, alpha: 62, radius: 22, gloss: 70, ambient: true,
     theme: 'auto', accent: 'azure', fontSize: 16,
     nasUrl: '', rules: AN.DEFAULT_RULES(), defaultFont: ''
   };
@@ -50,6 +50,7 @@
     return s;
   }
   var S = loadSettings();
+  var lastNativeIcon = '';
   function saveSettings() { setPref('settings', JSON.stringify(S)); }
 
   function isDark() {
@@ -62,6 +63,12 @@
     var dark = isDark();
     document.body.setAttribute('data-theme', dark ? 'dark' : 'light');
     document.body.setAttribute('data-glass', S.glass);
+    var navMode = S.nav === 'auto' ? (S.glass === 'mi' ? 'mi' : 'ios') : S.nav;
+    document.body.setAttribute('data-nav', navMode);
+    var iconMode = S.icon === 'auto' ? (dark ? 'dark' : 'light') : S.icon;
+    document.body.setAttribute('data-icon', iconMode);
+    var iconSrc = iconMode === 'dark' ? 'icon_dark.png' : 'icon_light.png';
+    document.querySelectorAll('.brand-icon,#aboutLogo').forEach(function (img) { img.src = iconSrc; });
     document.body.setAttribute('data-accent', S.accent);
     document.body.classList.toggle('no-ambient', !S.ambient);
     var root = document.documentElement.style;
@@ -74,13 +81,24 @@
     else root.removeProperty('--editor-font');
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', dark ? '#09111f' : '#eef3fb');
-    try { BR.setGlass(S.glass, S.blur, S.alpha); BR.setDark(dark); } catch (e) {}
+    try {
+      BR.setGlass(S.glass, S.blur, S.alpha);
+      BR.setDark(dark);
+      BR.setTransparentNav(navMode === 'mi');
+      if (iconMode !== lastNativeIcon) { BR.setAppIcon(iconMode); lastNativeIcon = iconMode; }
+    } catch (e) {}
     syncSettingsUI();
   }
 
   function syncSettingsUI() {
     document.querySelectorAll('#glassModes .mode-card').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mode') === S.glass);
+    });
+    document.querySelectorAll('#navSeg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-val') === S.nav);
+    });
+    document.querySelectorAll('#iconSeg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-val') === S.icon);
     });
     $('rngBlur').value = S.blur; $('valBlur').textContent = S.blur + 'px';
     $('rngAlpha').value = S.alpha; $('valAlpha').textContent = S.alpha + '%';
@@ -1018,6 +1036,16 @@
     // 显示效果
     document.querySelectorAll('#glassModes .mode-card').forEach(function (b) {
       b.onclick = function () { S.glass = b.getAttribute('data-mode'); saveSettings(); applySettings(); showToast('显示效果已切换'); };
+    });
+    document.querySelectorAll('#navSeg button').forEach(function (b) {
+      b.onclick = function () { S.nav = b.getAttribute('data-val'); saveSettings(); applySettings(); showToast('导航栏样式已切换'); };
+    });
+    document.querySelectorAll('#iconSeg button').forEach(function (b) {
+      b.onclick = function () {
+        S.icon = b.getAttribute('data-val');
+        saveSettings(); applySettings();
+        showToast('桌面图标已切换，桌面未刷新请稍候');
+      };
     });
     [['rngBlur', 'blur', 'valBlur', 'px'], ['rngAlpha', 'alpha', 'valAlpha', '%'],
      ['rngRadius', 'radius', 'valRadius', 'px'], ['rngGloss', 'gloss', 'valGloss', '%']].forEach(function (cfg) {

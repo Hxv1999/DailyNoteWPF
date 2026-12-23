@@ -2,8 +2,10 @@ package com.dailynote.mobile;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -245,6 +247,58 @@ public class MainActivity extends Activity {
                 } else {
                     w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 }
+            });
+        }
+
+        /** 小米透明导航栏：底部手势区完全透明、无系统遮罩与分割线，内容贯穿至小白条 */
+        @JavascriptInterface
+        public void setTransparentNav(boolean on) {
+            runOnUiThread(() -> {
+                Window w = getWindow();
+                if (Build.VERSION.SDK_INT >= 28) w.setNavigationBarDividerColor(Color.TRANSPARENT);
+                w.setNavigationBarColor(Color.TRANSPARENT);
+                if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
+                if (on) {
+                    w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                    if (Build.VERSION.SDK_INT < 29) {
+                        w.addFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+                    } else if (Build.VERSION.SDK_INT == 29) {
+                        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+                    }
+                    String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.toLowerCase();
+                    boolean miui = maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco");
+                    if (miui && Build.VERSION.SDK_INT >= 31) {
+                        WindowManager.LayoutParams lp = w.getAttributes();
+                        lp.setBlurBehindRadius(Math.max(36, Math.min(96, 64)));
+                        w.setAttributes(lp);
+                        w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
+                        w.setDimAmount(0f);
+                    }
+                } else if (Build.VERSION.SDK_INT < 29) {
+                    w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+                }
+            });
+        }
+
+        /** 切换桌面启动图标：light / dark（通过 activity-alias 生效） */
+        @JavascriptInterface
+        public void setAppIcon(String which) {
+            runOnUiThread(() -> {
+                PackageManager pm = getPackageManager();
+                ComponentName light = new ComponentName(MainActivity.this, "com.dailynote.mobile.AliasLight");
+                ComponentName dark = new ComponentName(MainActivity.this, "com.dailynote.mobile.AliasDark");
+                boolean wantDark = "dark".equals(which);
+                try {
+                    // 先启用目标再禁用旧入口，避免桌面图标短暂消失
+                    pm.setComponentEnabledSetting(
+                            wantDark ? dark : light,
+                            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                            PackageManager.DONT_KILL_APP);
+                    pm.setComponentEnabledSetting(
+                            wantDark ? light : dark,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP);
+                } catch (Exception ignored) {}
             });
         }
 

@@ -70,7 +70,7 @@
   <section class="page active" id="pageNotes">
     <header class="page-head">
       <div class="head-left">
-        <div class="brand-mark"><svg><use href="#ic-note"/></svg></div>
+        <div class="brand-mark"><img class="brand-icon" src="icon_light.png" alt=""></div>
         <div>
           <h1>每日速记</h1>
           <p class="head-sub" id="headSub">记录此刻</p>
@@ -122,7 +122,7 @@
   <section class="page" id="pageStickies">
     <header class="page-head">
       <div class="head-left">
-        <div class="brand-mark accent-teal"><svg><use href="#ic-sticky"/></svg></div>
+        <div class="brand-mark accent-teal"><img class="brand-icon" src="icon_light.png" alt=""></div>
         <div>
           <h1>便签</h1>
           <p class="head-sub" id="stickySub">0 张便签</p>
@@ -140,7 +140,7 @@
   <section class="page" id="pageSettings">
     <header class="page-head">
       <div class="head-left">
-        <div class="brand-mark accent-violet"><svg><use href="#ic-settings"/></svg></div>
+        <div class="brand-mark accent-violet"><img class="brand-icon" src="icon_light.png" alt=""></div>
         <div>
           <h1>设置</h1>
           <p class="head-sub">外观 · 显示效果 · 数据</p>
@@ -153,10 +153,18 @@
       <div class="group-title">显示效果</div>
       <div class="glass group">
         <div class="glass-modes" id="glassModes">
-          <button class="mode-card" data-mode="mi"><span class="mode-preview mp-mi"></span><span class="mode-name">小米玻璃</span><span class="mode-desc">系统壁纸模糊</span></button>
-          <button class="mode-card" data-mode="ios"><span class="mode-preview mp-ios"></span><span class="mode-name">液态玻璃</span><span class="mode-desc">高光折射质感</span></button>
+          <button class="mode-card" data-mode="mi"><span class="mode-preview mp-mi"></span><span class="mode-name">小米透明</span><span class="mode-desc">通栏 · 壁纸模糊</span></button>
+          <button class="mode-card" data-mode="ios"><span class="mode-preview mp-ios"></span><span class="mode-name">iPhone 玻璃</span><span class="mode-desc">折射 · 色散高光</span></button>
           <button class="mode-card" data-mode="blur"><span class="mode-preview mp-blur"></span><span class="mode-name">柔和模糊</span><span class="mode-desc">轻盈毛玻璃</span></button>
           <button class="mode-card" data-mode="solid"><span class="mode-preview mp-solid"></span><span class="mode-name">纯净实色</span><span class="mode-desc">省电低负载</span></button>
+        </div>
+        <div class="seg-row">
+          <label>导航栏</label>
+          <div class="segment" id="navSeg">
+            <button data-val="auto">跟随效果</button>
+            <button data-val="mi">小米通栏</button>
+            <button data-val="ios">悬浮胶囊</button>
+          </div>
         </div>
         <div class="slider-row">
           <label for="rngBlur">模糊强度</label>
@@ -207,6 +215,14 @@
           </div>
         </div>
         <div class="seg-row">
+          <label>桌面图标</label>
+          <div class="segment" id="iconSeg">
+            <button data-val="light">浅色</button>
+            <button data-val="dark">深色</button>
+            <button data-val="auto">跟随主题</button>
+          </div>
+        </div>
+        <div class="seg-row">
           <label>正文字号</label>
           <div class="segment" id="fontSizeSeg">
             <button data-val="15">小</button>
@@ -239,7 +255,7 @@
       <!-- 关于 -->
       <div class="group-title">关于</div>
       <div class="glass group about">
-        <div class="about-logo"><img src="app_logo.png" alt=""></div>
+        <div class="about-logo"><img id="aboutLogo" src="icon_light.png" alt=""></div>
         <div class="about-txt">
           <b>每日速记 · 安卓版</b>
           <span>v1.0.8.7 · 少年如故</span>
@@ -250,8 +266,8 @@
     </div>
   </section>
 
-  <!-- ============ 悬浮底部导航 ============ -->
-  <nav id="tabbar" class="glass">
+  <!-- ============ 底部导航（小米通栏 / iPhone 悬浮胶囊） ============ -->
+  <nav id="tabbar">
     <div class="tab-indicator" id="tabIndicator"></div>
     <button class="tab active" data-tab="notes"><svg><use href="#ic-note"/></svg><span>每日速记</span></button>
     <button class="tab" data-tab="stickies"><svg><use href="#ic-sticky"/></svg><span>便签</span></button>

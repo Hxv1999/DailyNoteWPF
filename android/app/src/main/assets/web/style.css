@@ -61,59 +61,82 @@ body[data-theme="dark"] .orb{opacity:.36;filter:blur(70px)}
 .grain{position:absolute;inset:0;opacity:.035;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
 
 /* ---------- 玻璃材质：四种模式 ---------- */
-/* 小米玻璃下让页面与窗口透出桌面壁纸，由原生层做真实窗口模糊 */
-body[data-glass="mi"]{background:transparent}
-body[data-glass="mi"] #ambient{opacity:.24}
 .glass{
   position:relative;border-radius:var(--radius);
-  transition:background .3s,box-shadow .3s,border-color .3s,backdrop-filter .3s;
+  transition:background .32s,box-shadow .32s,border-color .32s,backdrop-filter .32s;
 }
-/* 手搓 iOS 液态玻璃：多层高光 + 饱和折射 + 内发光 */
+/* iPhone 26 Liquid Glass：透镜高光 + 色散棱边 + 饱和折射 */
 body[data-glass="ios"] .glass{
   background:linear-gradient(155deg,
-    rgba(var(--base),calc(var(--alpha) + .16)) 0%,
-    rgba(var(--base),calc(var(--alpha) - .06)) 48%,
-    rgba(var(--base),calc(var(--alpha) + .06)) 100%);
-  -webkit-backdrop-filter:blur(var(--blur)) saturate(190%) brightness(1.05);
-  backdrop-filter:blur(var(--blur)) saturate(190%) brightness(1.05);
-  border:1px solid rgba(255,255,255,calc(.22 + var(--gloss) * .48));
+    rgba(var(--base),calc(var(--alpha) + .20)) 0%,
+    rgba(var(--base),calc(var(--alpha) - .08)) 46%,
+    rgba(var(--base),calc(var(--alpha) + .04)) 74%,
+    rgba(var(--base),calc(var(--alpha) + .14)) 100%);
+  -webkit-backdrop-filter:blur(var(--blur)) saturate(215%) brightness(1.07) contrast(1.04);
+  backdrop-filter:blur(var(--blur)) saturate(215%) brightness(1.07) contrast(1.04);
+  border:0;
   box-shadow:var(--shadow),
-    inset 0 1px 0 rgba(255,255,255,calc(var(--gloss) * .85)),
-    inset 0 -1px 0 rgba(255,255,255,calc(var(--gloss) * .25)),
-    inset 1px 0 0 rgba(255,255,255,calc(var(--gloss) * .18));
-}
-body[data-glass="ios"][data-theme="dark"] .glass{
-  border-color:rgba(255,255,255,calc(.10 + var(--gloss) * .22));
-  box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,calc(var(--gloss) * .28));
+    inset 0 1.5px 0 rgba(255,255,255,calc(var(--gloss) * .95)),
+    inset 0 -1.5px 1px rgba(255,255,255,calc(var(--gloss) * .34)),
+    inset 1.5px 0 1px rgba(255,255,255,calc(var(--gloss) * .30)),
+    inset -1.5px 0 1px rgba(255,255,255,calc(var(--gloss) * .22));
 }
 body[data-glass="ios"] .glass::before{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
-  background:radial-gradient(120% 70% at 12% -10%,rgba(255,255,255,calc(var(--gloss) * .34)),transparent 60%);
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(135% 58% at 18% -18%,rgba(255,255,255,calc(var(--gloss) * .44)),transparent 62%),
+    linear-gradient(180deg,rgba(255,255,255,calc(var(--gloss) * .14)) 0%,transparent 28%);
 }
-/* 小米玻璃：更通透、低饱和，配合原生窗口模糊 */
+body[data-glass="ios"] .glass > *{position:relative;z-index:1}
+body[data-glass="ios"] .glass::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;
+  padding:1.4px;
+  background:conic-gradient(from 200deg at 50% 50%,
+    rgba(255,255,255,.95) 0deg,rgba(175,228,255,.55) 55deg,
+    rgba(255,255,255,.12) 130deg,rgba(255,196,240,.45) 205deg,
+    rgba(255,255,255,.85) 285deg,rgba(255,255,255,.95) 360deg);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  mask-composite:exclude;
+  opacity:var(--gloss);
+}
+body[data-glass="ios"][data-theme="dark"] .glass{
+  box-shadow:var(--shadow),
+    inset 0 1px 0 rgba(255,255,255,calc(var(--gloss) * .34)),
+    inset 0 -1px 0 rgba(255,255,255,calc(var(--gloss) * .12));
+}
+body[data-glass="ios"][data-theme="dark"] .glass::before{
+  background:radial-gradient(135% 58% at 18% -18%,rgba(255,255,255,calc(var(--gloss) * .16)),transparent 62%);
+}
+/* 小米透明导航栏：页面与窗口透出桌面壁纸，原生 FLAG_BLUR_BEHIND 模糊壁纸 */
+body[data-glass="mi"]{background:transparent}
+body[data-glass="mi"] #ambient{opacity:.16}
 body[data-glass="mi"] .glass{
-  background:rgba(var(--base),calc(var(--alpha) * .78));
-  -webkit-backdrop-filter:blur(calc(var(--blur) * .35)) saturate(135%);
-  backdrop-filter:blur(calc(var(--blur) * .35)) saturate(135%);
-  border:1px solid rgba(255,255,255,calc(.12 + var(--gloss) * .22));
-  box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,calc(var(--gloss) * .24));
+  background:rgba(var(--base),calc(var(--alpha) * .82));
+  -webkit-backdrop-filter:blur(calc(var(--blur) * .55)) saturate(125%);
+  backdrop-filter:blur(calc(var(--blur) * .55)) saturate(125%);
+  border:0;
+  box-shadow:0 10px 30px rgba(20,35,60,.10),inset 0 1px 0 rgba(255,255,255,calc(var(--gloss) * .28));
 }
 body[data-glass="mi"][data-theme="dark"] .glass{
-  background:rgba(var(--base),calc(var(--alpha) * .62));
-  border-color:rgba(255,255,255,.10);
+  background:rgba(var(--base),calc(var(--alpha) * .72));
+  box-shadow:0 10px 30px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.10);
 }
+body[data-glass="mi"] .glass::before,body[data-glass="mi"] .glass::after{display:none}
 /* 柔和模糊 */
 body[data-glass="blur"] .glass{
   background:rgba(var(--base),var(--alpha));
   -webkit-backdrop-filter:blur(var(--blur));
   backdrop-filter:blur(var(--blur));
-  border:1px solid var(--line);
-  box-shadow:var(--shadow);
+  border:0;box-shadow:var(--shadow);
 }
+body[data-glass="blur"] .glass::before,body[data-glass="blur"] .glass::after{display:none}
 /* 纯净实色 */
 body[data-glass="solid"] .glass{
-  background:var(--solid);border:1px solid var(--line);box-shadow:var(--shadow);
+  background:var(--solid);border:0;box-shadow:var(--shadow);
 }
+body[data-glass="solid"] .glass::before,body[data-glass="solid"] .glass::after{display:none}
 
 /* ---------- 页面切换 ---------- */
 .page{display:none;height:calc(100% - var(--status-top));overflow-y:auto;overflow-x:hidden;padding:8px 16px 0;scrollbar-width:none}
@@ -126,13 +149,11 @@ body[data-glass="solid"] .glass{
 .page-head{display:flex;align-items:center;justify-content:space-between;padding:6px 2px 14px}
 .head-left{display:flex;align-items:center;gap:11px}
 .brand-mark{
-  width:44px;height:44px;border-radius:15px;display:grid;place-items:center;color:#fff;
-  background:linear-gradient(145deg,var(--accent),var(--accent-2));
-  box-shadow:0 8px 18px rgba(var(--accent-rgb),.30),inset 0 1px 0 rgba(255,255,255,.45);
+  width:44px;height:44px;border-radius:14px;overflow:hidden;display:grid;place-items:center;
+  box-shadow:0 6px 16px rgba(20,45,90,.16),inset 0 1px 0 rgba(255,255,255,.5);
 }
-.brand-mark svg{width:23px;height:23px}
-.brand-mark.accent-teal{background:linear-gradient(145deg,#0d9488,#5eead4);box-shadow:0 8px 18px rgba(13,148,136,.28),inset 0 1px 0 rgba(255,255,255,.4)}
-.brand-mark.accent-violet{background:linear-gradient(145deg,#7c5cf6,#c084fc);box-shadow:0 8px 18px rgba(124,92,246,.28),inset 0 1px 0 rgba(255,255,255,.4)}
+.brand-mark img{width:100%;height:100%;object-fit:cover;display:block}
+body[data-icon="dark"] .brand-mark{box-shadow:0 6px 16px rgba(0,0,0,.38)}
 .page-head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.4px;line-height:1.25}
 .head-sub{margin:1px 0 0;font-size:12px;color:var(--muted);letter-spacing:.2px}
 .head-actions{display:flex;gap:8px}
@@ -214,10 +235,6 @@ body[data-theme="dark"] .icon-glass{border-color:rgba(255,255,255,.12)}
   min-height:132px;padding:14px 13px;display:flex;flex-direction:column;gap:7px;
   text-align:left;overflow:hidden;
 }
-.sticky-card::after{
-  content:"";position:absolute;right:-14px;top:-14px;width:54px;height:54px;border-radius:50%;
-  background:radial-gradient(circle,rgba(var(--accent-rgb),.16),transparent 70%);pointer-events:none;
-}
 .sticky-card:active{transform:scale(.97)}
 .sticky-card .sc-title{font-size:14px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sticky-card .sc-text{font-size:12px;color:var(--muted);line-height:1.55;flex:1;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
@@ -234,9 +251,17 @@ body[data-theme="dark"] .icon-glass{border-color:rgba(255,255,255,.12)}
   color:var(--text);border:1.5px solid transparent;background:rgba(var(--base),.32);transition:all .22s var(--ease);
 }
 .mode-card.active{border-color:var(--accent);background:rgba(var(--accent-rgb),.10);box-shadow:0 4px 14px rgba(var(--accent-rgb),.14)}
-.mode-preview{height:38px;border-radius:10px;display:block;position:relative;overflow:hidden}
-.mp-mi{background:linear-gradient(135deg,rgba(255,255,255,.55),rgba(180,215,255,.28));-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.4)}
-.mp-ios{background:linear-gradient(150deg,rgba(255,255,255,.78),rgba(255,255,255,.16) 50%,rgba(255,255,255,.5));-webkit-backdrop-filter:blur(14px) saturate(200%);backdrop-filter:blur(14px) saturate(200%);border:1px solid rgba(255,255,255,.8);box-shadow:inset 0 1px 0 #fff}
+.mode-preview{
+  height:38px;border-radius:10px;display:block;position:relative;overflow:hidden;
+  background:radial-gradient(circle at 22% 40%,rgba(var(--accent-rgb),.75),transparent 55%),
+    radial-gradient(circle at 80% 65%,rgba(251,146,60,.60),transparent 55%),
+    linear-gradient(120deg,#1e3c72,#7b6fa8);
+}
+.mp-mi{background:linear-gradient(135deg,rgba(255,255,255,.42),rgba(180,215,255,.22));-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:0}
+.mp-mi::after{content:"";position:absolute;left:0;right:0;bottom:0;height:11px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.mp-mi::before{content:"";position:absolute;left:18%;right:18%;bottom:3px;height:4px;border-radius:4px;background:rgba(var(--accent-rgb),.35)}
+.mp-ios{background:linear-gradient(150deg,rgba(255,255,255,.78),rgba(255,255,255,.16) 50%,rgba(255,255,255,.5));-webkit-backdrop-filter:blur(14px) saturate(200%);backdrop-filter:blur(14px) saturate(200%);border:0;box-shadow:inset 0 1px 0 #fff}
+.mp-ios::after{content:"";position:absolute;left:12%;right:12%;bottom:4px;height:12px;border-radius:8px;background:linear-gradient(150deg,rgba(255,255,255,.85),rgba(255,255,255,.28));border:1px solid rgba(255,255,255,.95);box-shadow:inset 0 1px 0 #fff,0 2px 8px rgba(0,0,0,.12)}
 .mp-blur{background:rgba(var(--base),.5);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid var(--line)}
 .mp-solid{background:var(--solid-2);border:1px solid var(--line)}
 body[data-theme="dark"] .mp-mi,body[data-theme="dark"] .mp-ios{border-color:rgba(255,255,255,.22)}
@@ -298,23 +323,90 @@ body[data-theme="dark"] .mp-mi,body[data-theme="dark"] .mp-ios{border-color:rgba
 .about-txt span{display:block;font-size:11px;color:var(--accent);margin:1px 0 6px}
 .about-txt p{margin:0;font-size:11.5px;color:var(--muted);line-height:1.6}
 
-/* ---------- 底部悬浮导航 ---------- */
-#tabbar{
-  position:fixed;left:14px;right:14px;bottom:calc(var(--nav-bottom) + 14px);height:62px;
-  z-index:30;display:grid;grid-template-columns:repeat(3,1fr);align-items:center;padding:5px;
-  border-radius:24px;
-}
-.tab-indicator{
-  position:absolute;top:5px;left:5px;width:calc((100% - 10px)/3);height:52px;border-radius:18px;
-  background:linear-gradient(145deg,rgba(var(--accent-rgb),.22),rgba(var(--accent-rgb),.10));
-  border:1px solid rgba(255,255,255,calc(.25 + var(--gloss) * .35));
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 4px 12px rgba(var(--accent-rgb),.14);
-  transition:transform .38s var(--ease);
-}
-.tab{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:52px;color:var(--muted);transition:color .25s}
+/* ---------- 底部导航：iPhone 悬浮胶囊 / 小米透明通栏 ---------- */
+#tabbar{position:fixed;z-index:30;transition:all .34s var(--ease)}
+.tab{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--muted);transition:color .25s,transform .28s var(--ease)}
 .tab svg{width:21px;height:21px}
 .tab span{font-size:10px;font-weight:600;letter-spacing:.2px}
 .tab.active{color:var(--accent)}
+
+/* iPhone 液态玻璃悬浮胶囊：折射 + 色散亮边 + 液滴选中态 */
+body[data-nav="ios"] #tabbar{
+  left:12px;right:12px;bottom:calc(var(--nav-bottom) + 10px);height:62px;
+  display:grid;grid-template-columns:repeat(3,1fr);align-items:center;padding:5px;border-radius:26px;
+  background:linear-gradient(155deg,
+    rgba(var(--base),calc(var(--alpha) + .22)) 0%,
+    rgba(var(--base),calc(var(--alpha) - .06)) 55%,
+    rgba(var(--base),calc(var(--alpha) + .12)) 100%);
+  -webkit-backdrop-filter:blur(var(--blur)) saturate(215%) brightness(1.08);
+  backdrop-filter:blur(var(--blur)) saturate(215%) brightness(1.08);
+  box-shadow:0 16px 40px rgba(20,40,90,.20),0 2px 8px rgba(0,0,0,.08),
+    inset 0 1.5px 0 rgba(255,255,255,calc(var(--gloss) * .95)),
+    inset 0 -1px 0 rgba(255,255,255,calc(var(--gloss) * .30));
+}
+body[data-nav="ios"][data-theme="dark"] #tabbar{
+  box-shadow:0 18px 44px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,calc(var(--gloss) * .34));
+}
+body[data-nav="ios"] #tabbar::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:radial-gradient(120% 85% at 15% -25%,rgba(255,255,255,calc(var(--gloss) * .55)),transparent 62%);
+}
+body[data-nav="ios"][data-theme="dark"] #tabbar::before{
+  background:radial-gradient(120% 85% at 15% -25%,rgba(255,255,255,calc(var(--gloss) * .20)),transparent 62%);
+}
+body[data-nav="ios"] #tabbar::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:2;
+  padding:1.4px;
+  background:conic-gradient(from 200deg at 50% 50%,
+    rgba(255,255,255,.98) 0deg,rgba(175,228,255,.58) 55deg,
+    rgba(255,255,255,.12) 130deg,rgba(255,196,240,.48) 205deg,
+    rgba(255,255,255,.88) 285deg,rgba(255,255,255,.98) 360deg);
+  -webkit-mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  -webkit-mask-composite:xor;
+  mask:linear-gradient(#fff 0 0) content-box,linear-gradient(#fff 0 0);
+  mask-composite:exclude;
+  opacity:var(--gloss);
+}
+body[data-nav="ios"] .tab-indicator{
+  position:absolute;top:5px;left:5px;width:calc((100% - 10px)/3);height:52px;border-radius:21px;
+  background:linear-gradient(150deg,rgba(255,255,255,calc(var(--alpha) * .60)),rgba(var(--accent-rgb),.24));
+  -webkit-backdrop-filter:blur(10px) saturate(180%) brightness(1.16);
+  backdrop-filter:blur(10px) saturate(180%) brightness(1.16);
+  border:1px solid rgba(255,255,255,calc(.35 + var(--gloss) * .45));
+  box-shadow:inset 0 1px 1px rgba(255,255,255,.85),inset 0 -2px 4px rgba(var(--accent-rgb),.18),0 6px 16px rgba(var(--accent-rgb),.22);
+  transition:transform .42s var(--ease);
+}
+body[data-nav="ios"][data-theme="dark"] .tab-indicator{
+  background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(var(--accent-rgb),.28));
+  border-color:rgba(255,255,255,calc(.14 + var(--gloss) * .20));
+}
+body[data-nav="ios"] .tab{height:52px}
+body[data-nav="ios"] .tab.active svg{transform:translateY(-1px) scale(1.10)}
+body[data-nav="ios"] .tab.active{font-weight:700}
+
+/* 小米透明导航栏：贴底通栏、无底色无分割线、内容贯穿小白条 */
+body[data-nav="mi"] #tabbar{
+  left:0;right:0;bottom:0;height:calc(56px + var(--nav-bottom));
+  display:grid;grid-template-columns:repeat(3,1fr);align-items:start;
+  padding:6px 10px var(--nav-bottom);
+  border-radius:0;background:transparent;border:0;box-shadow:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+}
+body[data-nav="mi"] #tabbar::before,body[data-nav="mi"] #tabbar::after{display:none}
+body[data-nav="mi"] .tab-indicator{
+  position:absolute;top:6px;left:10px;width:calc((100% - 20px)/3);height:38px;border-radius:13px;
+  background:rgba(var(--accent-rgb),.10);border:0;box-shadow:none;
+  transition:transform .34s var(--ease);
+}
+body[data-nav="mi"][data-theme="dark"] .tab-indicator{background:rgba(var(--accent-rgb),.20)}
+body[data-nav="mi"] .tab{height:38px}
+body[data-nav="mi"] .tab.active svg{transform:scale(1.08)}
+body[data-nav="mi"] .tab.active{font-weight:700}
+body[data-nav="mi"] .page-bottom-pad{height:calc(var(--nav-bottom) + 76px)}
+body[data-nav="mi"] .sheet{
+  bottom:0;left:0;right:0;border-radius:22px 22px 0 0;
+  padding-bottom:calc(var(--nav-bottom) + 14px);
+}
 
 /* ---------- 浮层 sheets ---------- */
 .sheet-mask{position:fixed;inset:0;z-index:40;background:rgba(8,16,32,.36);opacity:0;pointer-events:none;transition:opacity .26s}
