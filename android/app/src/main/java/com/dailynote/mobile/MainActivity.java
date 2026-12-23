@@ -944,11 +944,69 @@ public class MainActivity extends Activity {
         int bh = Math.max(1, pageHost.getHeight() / scale);
         Bitmap b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
+        c.drawColor(pageBgColor());
         c.scale(1f / scale, 1f / scale);
         pageHost.draw(c);
+        b = blurBitmap(b, Math.max(1, Math.round(blur / 12f)));
         int[] loc = new int[2];
         pageHost.getLocationOnScreen(loc);
         navBar.setBackdrop(b, loc[0], loc[1], pageHost.getWidth(), pageHost.getHeight());
+    }
+
+    /** 可分离均值模糊，3 遍近似高斯，消除低采样拉伸造成的竖条纹 */
+    private static Bitmap blurBitmap(Bitmap src, int radius) {
+        int w = src.getWidth(), h = src.getHeight();
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        int[] tmp = new int[w * h];
+        for (int pass = 0; pass < 3; pass++) {
+            for (int y = 0; y < h; y++) {
+                int row = y * w;
+                long r = 0, g = 0, b = 0, a = 0;
+                int cnt = 0;
+                for (int x = 0; x <= radius && x < w; x++) {
+                    int p = px[row + x];
+                    a += (p >>> 24); r += (p >>> 16) & 0xFF; g += (p >>> 8) & 0xFF; b += p & 0xFF; cnt++;
+                }
+                for (int x = 0; x < w; x++) {
+                    tmp[row + x] = ((int) (a / cnt) << 24) | ((int) (r / cnt) << 16)
+                            | ((int) (g / cnt) << 8) | (int) (b / cnt);
+                    int out = x - radius, in = x + radius + 1;
+                    if (out >= 0) {
+                        int p = px[row + out];
+                        a -= (p >>> 24); r -= (p >>> 16) & 0xFF; g -= (p >>> 8) & 0xFF; b -= p & 0xFF; cnt--;
+                    }
+                    if (in < w) {
+                        int p = px[row + in];
+                        a += (p >>> 24); r += (p >>> 16) & 0xFF; g += (p >>> 8) & 0xFF; b += p & 0xFF; cnt++;
+                    }
+                }
+            }
+            for (int x = 0; x < w; x++) {
+                long r = 0, g = 0, b = 0, a = 0;
+                int cnt = 0;
+                for (int y = 0; y <= radius && y < h; y++) {
+                    int p = tmp[y * w + x];
+                    a += (p >>> 24); r += (p >>> 16) & 0xFF; g += (p >>> 8) & 0xFF; b += p & 0xFF; cnt++;
+                }
+                for (int y = 0; y < h; y++) {
+                    px[y * w + x] = ((int) (a / cnt) << 24) | ((int) (r / cnt) << 16)
+                            | ((int) (g / cnt) << 8) | (int) (b / cnt);
+                    int out = y - radius, in = y + radius + 1;
+                    if (out >= 0) {
+                        int p = tmp[out * w + x];
+                        a -= (p >>> 24); r -= (p >>> 16) & 0xFF; g -= (p >>> 8) & 0xFF; b -= p & 0xFF; cnt--;
+                    }
+                    if (in < h) {
+                        int p = tmp[in * w + x];
+                        a += (p >>> 24); r += (p >>> 16) & 0xFF; g += (p >>> 8) & 0xFF; b += p & 0xFF; cnt++;
+                    }
+                }
+            }
+        }
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        out.setPixels(px, 0, w, 0, 0, w, h);
+        return out;
     }
 
     @Override

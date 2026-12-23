@@ -18,8 +18,7 @@ import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.FrameLayout;
 
-/** 原生玻璃容器：半透明渐变 + 顶部镜面高光 + 棱镜色散描边 + 内发光
- *  背景壁纸模糊由父层 WallpaperBlurView 提供（API 31+ RenderEffect 实时模糊） */
+/** 原生玻璃容器：页面内容采样模糊 + 半透明渐变 + 顶部镜面高光 + 棱镜色散描边 + 内发光 */
 final class GlassView extends FrameLayout {
     private String mode = "ios";
     private int alphaPct = 62;
