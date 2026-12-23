@@ -270,7 +270,7 @@ public class MainActivity extends Activity {
         c.setAppearanceLightNavigationBars(!dark);
 
         String iconMode = "auto".equals(S.optString("icon", "light")) ? (dark ? "dark" : "light") : S.optString("icon", "light");
-        if (aboutLogo != null) aboutLogo.setImageResource("dark".equals(iconMode) ? R.mipmap.ic_launcher_dark : R.mipmap.ic_launcher_light);
+        if (aboutLogo != null) aboutLogo.setImageResource("dark".equals(iconMode) ? R.mipmap.ic_launcher_dark_flat : R.mipmap.ic_launcher_light_flat);
         if (!iconMode.equals(lastNativeIcon)) {
             setNativeIcon(iconMode);
             lastNativeIcon = iconMode;
@@ -677,7 +677,7 @@ public class MainActivity extends Activity {
         ImageView logo = new ImageView(this);
         aboutLogo = logo;
         String curIcon = "auto".equals(S.optString("icon", "light")) ? (dark ? "dark" : "light") : S.optString("icon", "light");
-        logo.setImageResource("dark".equals(curIcon) ? R.mipmap.ic_launcher_dark : R.mipmap.ic_launcher_light);
+        logo.setImageResource("dark".equals(curIcon) ? R.mipmap.ic_launcher_dark_flat : R.mipmap.ic_launcher_light_flat);
         c4.addView(logo, new LinearLayout.LayoutParams(px(52), px(52)));
         LinearLayout at = col();
         at.addView(label("每日速记 · 安卓版", 14, textColor, true));
