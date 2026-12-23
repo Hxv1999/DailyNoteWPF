@@ -1,8 +1,10 @@
 package com.dailynote.mobile;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
@@ -30,6 +32,9 @@ final class GlassView extends FrameLayout {
     private final Paint innerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect = new RectF();
     private final Path roundPath = new Path();
+    private Bitmap backdrop;
+    private int hostLeft, hostTop, hostW, hostH;
+    private final Paint backdropPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
 
     public GlassView(Context c) { super(c); init(); }
     public GlassView(Context c, AttributeSet a) { super(c, a); init(); }
@@ -58,6 +63,29 @@ final class GlassView extends FrameLayout {
         invalidate();
     }
 
+    /** 页面内容采样源（Miuix layerBackdrop 等价）：不含玻璃栏自身，避免自采样 */
+    void setBackdrop(Bitmap b, int hostLeft, int hostTop, int hostW, int hostH) {
+        this.backdrop = b;
+        this.hostLeft = hostLeft;
+        this.hostTop = hostTop;
+        this.hostW = hostW;
+        this.hostH = hostH;
+        invalidate();
+    }
+
+    private void drawBackdrop(Canvas canvas, int w, int h) {
+        if (backdrop == null || hostW <= 0 || hostH <= 0 || "solid".equals(mode)) return;
+        int[] loc = new int[2];
+        getLocationOnScreen(loc);
+        float sx = (float) backdrop.getWidth() / hostW;
+        float sy = (float) backdrop.getHeight() / hostH;
+        int left = Math.max(0, Math.min(backdrop.getWidth() - 1, (int) ((loc[0] - hostLeft) * sx)));
+        int top = Math.max(0, Math.min(backdrop.getHeight() - 1, (int) ((loc[1] - hostTop) * sy)));
+        int right = Math.max(left + 1, Math.min(backdrop.getWidth(), left + (int) Math.ceil(w * sx)));
+        int bottom = Math.max(top + 1, Math.min(backdrop.getHeight(), top + (int) Math.ceil(h * sy)));
+        canvas.drawBitmap(backdrop, new Rect(left, top, right, bottom), new RectF(0, 0, w, h), backdropPaint);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -66,9 +94,11 @@ final class GlassView extends FrameLayout {
         rect.set(0, 0, w, h);
         roundPath.reset();
         roundPath.addRoundRect(rect, radiusPx, radiusPx, Path.Direction.CW);
+        drawBackdrop(canvas, w, h);
 
         int base = dark ? 0xFF1C283E : (mode.equals("mi") ? 0xFFF8FAFE : 0xFFFFFFFF);
         float a = alphaPct / 100f;
+        if (backdrop != null) a *= dark ? 0.68f : 0.62f;
 
         if ("solid".equals(mode)) {
             bgPaint.setShader(null);

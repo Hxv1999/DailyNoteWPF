@@ -9,6 +9,8 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
@@ -23,7 +25,9 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.animation.OvershootInterpolator;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
@@ -183,7 +187,7 @@ public class MainActivity extends Activity {
         S = store.loadSettings();
         if (!S.has("glass")) {
             try {
-                S.put("glass", "mi").put("nav", "auto").put("icon", "light").put("theme", "auto")
+                S.put("glass", "mi").put("nav", "ios").put("icon", "light").put("theme", "auto")
                         .put("accent", "azure").put("fontSize", 16).put("blur", 32)
                         .put("alpha", 62).put("radius", 22).put("gloss", 70).put("ambient", true).put("nasUrl", "");
             } catch (Exception ignored) {}
@@ -194,17 +198,22 @@ public class MainActivity extends Activity {
         setNativeIcon("auto".equals(initIcon) ? (isNightNow() ? "dark" : "light") : initIcon);
 
         Window w = getWindow();
-        // 小米原生状态栏：由系统正常占位绘制，App 只把状态栏/导航栏颜色设为同色，不穿透、不透壁纸
-        WindowCompat.setDecorFitsSystemWindows(w, true);
+        // 小米原生状态栏：同色不透明，不穿透、不透壁纸；内容由 statusSpacer 精确避让状态栏
+        WindowCompat.setDecorFitsSystemWindows(w, false);
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         if (Build.VERSION.SDK_INT >= 28) w.setNavigationBarDividerColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
+        w.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         buildRoot();
         ViewCompat.setOnApplyWindowInsetsListener(w.getDecorView(), (v, insets) -> {
-            statusTop = 0;
-            navBottom = 0;
-            statusSpacer.getLayoutParams().height = 0;
+            statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
+            navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+            statusSpacer.getLayoutParams().height = statusTop;
+            statusSpacer.setBackgroundColor(pageBgColor());
+            statusSpacer.requestLayout();
             applyNavLayout();
             return insets;
         });
@@ -215,6 +224,7 @@ public class MainActivity extends Activity {
         buildNavBar();
         switchTab("notes");
         loadKeysAndOpenFirst();
+        root.post(this::captureBackdrop);
     }
 
     private void buildRoot() {
@@ -247,6 +257,7 @@ public class MainActivity extends Activity {
         String glass = S.optString("glass", "mi");
         int bg = pageBgColor();
         root.setBackgroundColor(bg);
+        statusSpacer.setBackgroundColor(bg);
         ambient.setAlpha(0.35f + Math.max(8, Math.min(64, blur)) / 64f * 0.65f);
         ambient.setVisibility(S.optBoolean("ambient", true) && !"solid".equals(glass) ? View.VISIBLE : View.GONE);
 
@@ -275,6 +286,7 @@ public class MainActivity extends Activity {
             setNativeIcon(iconMode);
             lastNativeIcon = iconMode;
         }
+        root.post(this::captureBackdrop);
     }
 
     private void setNativeIcon(String which) {
@@ -581,7 +593,7 @@ public class MainActivity extends Activity {
             });
         }
         c1.addView(modeGrid, new LinearLayout.LayoutParams(-1, -2));
-        c1.addView(segRow("导航栏", new String[]{"auto", "mi", "ios"}, new String[]{"跟随效果", "小米通栏", "悬浮胶囊"}, "nav"));
+        c1.addView(segRow("导航栏", new String[]{"ios", "mi"}, new String[]{"悬浮玻璃胶囊", "小米通栏"}, "nav"));
         c1.addView(sliderRow("氛围强度", "blur", 8, 64));
         c1.addView(sliderRow("通透度", "alpha", 30, 95));
         c1.addView(sliderRow("圆角", "radius", 10, 30));
@@ -824,6 +836,16 @@ public class MainActivity extends Activity {
             item.setTag(new Object[]{iv, tv});
             final String tab = TABS[i];
             item.setOnClickListener(v -> { if (dirty) saveNow(); switchTab(tab); });
+            // GlassNavigationBar 的按下 / 回弹反馈
+            item.setOnTouchListener((v, e) -> {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                    v.animate().scaleX(0.94f).scaleY(0.94f).setDuration(90).start();
+                } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                    v.animate().scaleX(1f).scaleY(1f).setDuration(200)
+                            .setInterpolator(new OvershootInterpolator(1.2f)).start();
+                }
+                return false;
+            });
             navRow.addView(item, new LinearLayout.LayoutParams(0, -1, 1f));
             navItems.add(item);
         }
@@ -834,33 +856,38 @@ public class MainActivity extends Activity {
 
     private void applyNavLayout() {
         String nav = S.optString("nav", "auto");
-        String mode = "auto".equals(nav) ? ("mi".equals(S.optString("glass", "mi")) ? "mi" : "ios") : nav;
-        // 页面内容统一为底部导航留出空间，避免与底部按钮/状态栏文字重叠
-        rootShell.setPadding(0, 0, 0, "mi".equals(mode) ? px(56) : px(82));
+        // 默认按 Miuix GlassNavigationBar 悬浮玻璃胶囊；可选小米通栏
+        String mode = "auto".equals(nav) ? "ios" : nav;
+        boolean mi = "mi".equals(mode);
+        // 页面内容统一避让底部导航与系统手势条，避免重叠
+        rootShell.setPadding(0, 0, 0, mi ? px(56) + navBottom : px(54) + px(12) + navBottom + px(8));
         if (navBar == null) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) navBar.getLayoutParams();
         int muted = dark ? 0xFF93A4C2 : 0xFF6D7F9C;
-        if ("mi".equals(mode)) {
-            // 小米原生：贴底通栏、无底色、无分割线，系统状态栏/手势条由系统原生绘制
+        if (mi) {
             navBar.configure("mi", 0, 0, 0, dark);
             navBar.setBackgroundColor(Color.TRANSPARENT);
-            lp.setMargins(0, 0, 0, 0);
+            navBar.setElevation(0);
+            lp.setMargins(0, 0, 0, navBottom);
             lp.height = px(56);
             navBar.setPadding(px(10), px(6), px(10), 0);
             navIndicator.setLayoutParams(new FrameLayout.LayoutParams(px(96), px(38)));
             navIndicator.setBackground(round(dark ? 0x26FFFFFF : 0x123676F5, 13));
         } else {
-            navBar.configure(S.optString("glass", "ios"), S.optInt("alpha", 62), px(26), S.optInt("gloss", 70), dark);
-            lp.setMargins(px(12), 0, px(12), px(10));
-            lp.height = px(62);
+            // GlassNavigationBar：左右 24dp、高 54dp、全圆角胶囊、描边与投影、避让手势条
+            navBar.configure(S.optString("glass", "ios"), S.optInt("alpha", 62), px(27), S.optInt("gloss", 70), dark);
+            navBar.setBackgroundColor(Color.TRANSPARENT);
+            navBar.setElevation(px(10));
+            lp.setMargins(px(24), 0, px(24), navBottom + px(12));
+            lp.height = px(54);
             navBar.setPadding(px(5), px(5), px(5), px(5));
-            navIndicator.setLayoutParams(new FrameLayout.LayoutParams(px(104), px(52)));
-            GradientDrawable ind = round(dark ? 0x337C5CF6 : 0x2EFFFFFF, 21);
-            ind.setStroke(1, dark ? 0x33FFFFFF : 0x99FFFFFF);
+            navIndicator.setLayoutParams(new FrameLayout.LayoutParams(px(96), px(44)));
+            GradientDrawable ind = round(dark ? 0x30FFFFFF : 0x8CFFFFFF, 20);
+            ind.setStroke(1, dark ? 0x2AFFFFFF : 0xB8FFFFFF);
             navIndicator.setBackground(ind);
         }
         navBar.setLayoutParams(lp);
-        navBar.post(this::positionNavIndicator);
+        navBar.post(() -> { positionNavIndicator(); captureBackdrop(); });
         for (int i = 0; i < navItems.size(); i++) {
             View item = navItems.get(i);
             Object[] tags = (Object[]) item.getTag();
@@ -901,6 +928,33 @@ public class MainActivity extends Activity {
             ((TextView) tags[1]).setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
         }
         navBar.post(this::positionNavIndicator);
+        root.post(this::captureBackdrop);
+    }
+
+    private long lastBackdropCapture = 0;
+    /** 采样页面内容供悬浮玻璃导航模糊（Miuix layerBackdrop 等价），不含玻璃栏自身 */
+    private void captureBackdrop() {
+        if (navBar == null || pageHost == null || pageHost.getWidth() <= 0 || pageHost.getHeight() <= 0) return;
+        long now = System.currentTimeMillis();
+        if (now - lastBackdropCapture < 120) return;
+        lastBackdropCapture = now;
+        int blur = Math.max(8, Math.min(64, S.optInt("blur", 32)));
+        int scale = Math.max(3, Math.round(14 - blur / 7f));
+        int bw = Math.max(1, pageHost.getWidth() / scale);
+        int bh = Math.max(1, pageHost.getHeight() / scale);
+        Bitmap b = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        c.scale(1f / scale, 1f / scale);
+        pageHost.draw(c);
+        int[] loc = new int[2];
+        pageHost.getLocationOnScreen(loc);
+        navBar.setBackdrop(b, loc[0], loc[1], pageHost.getWidth(), pageHost.getHeight());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        root.post(this::captureBackdrop);
     }
 
     /* ---------- 弹窗 ---------- */
