@@ -699,11 +699,12 @@ public class MainActivity extends Activity {
         logo.setImageResource("dark".equals(curIcon) ? R.mipmap.ic_launcher_dark : R.mipmap.ic_launcher_light);
         c4.addView(logo, new LinearLayout.LayoutParams(px(52), px(52)));
         LinearLayout at = col();
-        ((LinearLayout.LayoutParams) at.getLayoutParams()).setMarginStart(px(12));
         at.addView(label("每日速记 · 安卓版", 14, textColor, true));
         at.addView(label("v1.0.8.7 · 少年如故", 11, accent, false));
         at.addView(label("轻量、顺手的日常记录工具。与 Windows 桌面版、飞牛版共用 .hx 数据格式，可连接飞牛实现多端同步。", 11, muted, false));
-        c4.addView(at, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(0, -2, 1);
+        atLp.setMarginStart(px(12));
+        c4.addView(at, atLp);
         g4.addView(c4, new FrameLayout.LayoutParams(-1, -2));
         body.addView(g4);
 
