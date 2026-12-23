@@ -1,5 +1,5 @@
 #!/bin/bash
-# 在飞牛「应用中心 → 设置」修改打开方式后重新写入桌面入口配置
+# 在飞牛「应用中心 → 设置」变更后重新确保桌面入口为内嵌窗口（iframe）
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 bash "$SCRIPT_DIR/apply_open_mode"
 exit $?

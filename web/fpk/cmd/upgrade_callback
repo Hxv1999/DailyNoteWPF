@@ -1,5 +1,5 @@
 #!/bin/bash
-# 升级会替换 ui/config，这里用持久化配置恢复用户选择的打开方式
+# 升级会替换 ui/config，这里重新写入内嵌窗口（iframe）入口配置
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 bash "$SCRIPT_DIR/apply_open_mode"
 exit $?
