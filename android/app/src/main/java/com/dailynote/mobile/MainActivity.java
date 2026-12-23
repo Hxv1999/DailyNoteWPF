@@ -225,14 +225,17 @@ public class MainActivity extends Activity {
                 Window w = getWindow();
                 boolean mi = "mi".equals(mode);
                 if (Build.VERSION.SDK_INT >= 31) {
+                    WindowManager.LayoutParams lp = w.getAttributes();
                     if (mi) {
                         w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
                         w.setDimAmount(0f);
-                        w.setBlurBehindRadius(Math.max(24, Math.min(80, blur * 2)));
+                        lp.setBlurBehindRadius(Math.max(24, Math.min(80, blur * 2)));
+                        w.setAttributes(lp);
                         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                     } else {
                         w.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                        w.setBlurBehindRadius(0);
+                        lp.setBlurBehindRadius(0);
+                        w.setAttributes(lp);
                         w.setBackgroundDrawable(new ColorDrawable(
                                 Color.parseColor(darkMode ? "#09111f" : "#eef3fb")));
                     }
