@@ -1,1 +1,0 @@
--keepclassmembers class com.dailynote.mobile.MainActivity$JsBridge { *; }
