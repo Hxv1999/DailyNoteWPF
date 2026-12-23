@@ -147,6 +147,9 @@ body[data-glass="solid"] .glass::before,body[data-glass="solid"] .glass::after{d
 
 /* ---------- 顶栏 ---------- */
 .page-head{display:flex;align-items:center;justify-content:space-between;padding:6px 2px 14px}
+/* 主页面顶栏不显示应用图标与标题，避免突兀并节省空间 */
+#pageNotes .head-left{display:none}
+#pageNotes .page-head{padding:2px 2px 10px;min-height:40px}
 .head-left{display:flex;align-items:center;gap:11px}
 .brand-mark{
   width:44px;height:44px;border-radius:14px;overflow:hidden;display:grid;place-items:center;
