@@ -98,6 +98,7 @@ public class MainActivity extends Activity {
     private RichEditor editor;
     private LinearLayout dateStrip;
     private TextView dateLabel, saveBadge, wordCount, stickySub;
+    private ImageView aboutLogo;
     private LinearLayout stickyList;
     private TextView undoBtn, redoBtn;
     private Runnable saveTask;
@@ -266,6 +267,7 @@ public class MainActivity extends Activity {
         c.setAppearanceLightNavigationBars(!dark);
 
         String iconMode = "auto".equals(S.optString("icon", "light")) ? (dark ? "dark" : "light") : S.optString("icon", "light");
+        if (aboutLogo != null) aboutLogo.setImageResource("dark".equals(iconMode) ? R.mipmap.ic_launcher_dark : R.mipmap.ic_launcher_light);
         if (!iconMode.equals(lastNativeIcon)) {
             setNativeIcon(iconMode);
             lastNativeIcon = iconMode;
@@ -676,7 +678,9 @@ public class MainActivity extends Activity {
         LinearLayout c4 = row(Gravity.CENTER_VERTICAL);
         c4.setPadding(px(14), px(14), px(14), px(14));
         ImageView logo = new ImageView(this);
-        logo.setImageResource(R.mipmap.ic_launcher_light);
+        aboutLogo = logo;
+        String curIcon = "auto".equals(S.optString("icon", "light")) ? (dark ? "dark" : "light") : S.optString("icon", "light");
+        logo.setImageResource("dark".equals(curIcon) ? R.mipmap.ic_launcher_dark : R.mipmap.ic_launcher_light);
         c4.addView(logo, new LinearLayout.LayoutParams(px(52), px(52)));
         LinearLayout at = col();
         ((LinearLayout.LayoutParams) at.getLayoutParams()).setMarginStart(px(12));
