@@ -607,7 +607,7 @@
                                         <TextBlock Text="· 应用图标全面换新：窗口、任务栏、托盘、桌面快捷方式与安装包统一使用最新图标"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 关于页与安装向导图标同步更新，去掉透明底直接使用成品图"
+                                        <TextBlock Text="· 图标改为圆角卡片版本（透明四角），桌面与任务栏不再出现白底套小图"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                         <TextBlock Text="· 飞牛端同步升级：手机浏览器预览新增底部悬浮玻璃导航（速记 / 便签 / 设置）与新图标"
