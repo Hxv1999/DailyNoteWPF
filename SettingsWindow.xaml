@@ -602,60 +602,15 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.8.7 本次更新（Windows）" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.8.8 本次更新（Windows）" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 工具栏新增撤销/还原按钮，按撤销栈状态自动启用或禁用"
+                                        <TextBlock Text="· 应用图标全面换新：窗口、任务栏、托盘、桌面快捷方式与安装包统一使用最新图标"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 修复在编号行最前面回车时新行跑到下方的问题，改为在上方新增行并自动顺延编号"
+                                        <TextBlock Text="· 关于页与安装向导图标同步更新，去掉透明底直接使用成品图"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 新增多个命名便签（新建/重命名/删除），独立于按日期的速记，可反复编辑"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 新增内容搜索：输入关键词即可找出哪天有记录，点击查看"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 日期改为常驻左侧导航栏（历史/便签/搜索），年月筛选移入切换日期窗口"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 修复空编号行回车不清编号、直接换行的问题；移除格式刷"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 侧栏可动画隐藏/展开；速记笔记与便签可折叠"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 新增记忆上次窗口尺寸、位置与最大化状态，下次打开自动恢复"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 侧栏新建/折叠按钮改为主题强调色高对比样式，纸张主题下也清晰可见"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 「＋今天」改为「＋」：点击新建当天第 N 篇日记（yyyy-MM-dd-N），同一天可多篇并存"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 修复旧版 &lt;font&gt; 便签内容显示为标签原文的问题，自动还原为正常文字与字体"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 速记笔记最多占侧栏一半、超出独立滚动，滚动条跟随主题色；便签始终固定在下方"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 速记笔记/便签的展开收起恢复动画；修复折叠后无法再展开的问题"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 侧栏显隐把手挪到侧栏右边缘垂直中间，收起后仍可见可点；带展开/收起箭头"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 速记笔记右键可删除或调整时间（冲突自动顺延不覆盖）；修复调整到无记录日期后旧笔记残留的问题"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 设置新增「默认字体」：打开笔记即使用选定字体，工具栏仍可临时改字体"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 类纸模式侧栏把手常驻可见；透明模式只调透明度、不再改变侧栏颜色"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 修复导航栏旁多余的白色竖线；透明模式边框改为清晰可见的中性灰"
+                                        <TextBlock Text="· 飞牛端同步升级：手机浏览器预览新增底部悬浮玻璃导航（速记 / 便签 / 设置）与新图标"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>

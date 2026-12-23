@@ -542,7 +542,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.8.7"})
+            return self._send(200, {"ok": True, "version": "1.0.8.8"})
 
         if path == "/api/data-dir":
             s = load_settings()
