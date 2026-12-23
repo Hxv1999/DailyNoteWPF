@@ -587,7 +587,7 @@
                             <!-- 关于 -->
                             <StackPanel x:Name="pageAbout" Visibility="Collapsed">
                                 <StackPanel Orientation="Horizontal">
-                                    <Image Source="app_logo.png" Width="56" Height="56" Margin="0,0,14,0"
+                                    <Image x:Name="aboutLogo" Source="app_logo.png" Width="56" Height="56" Margin="0,0,14,0"
                                            RenderOptions.BitmapScalingMode="HighQuality"/>
                                     <StackPanel VerticalAlignment="Center">
                                         <TextBlock Text="每日速记" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
@@ -602,12 +602,15 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.9-3 本次更新（Windows）" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.9-4 本次更新（Windows）" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 托盘右键菜单全新改版：圆角卡片 + 品牌头部（图标 / 名称 / 版本号），线性图标、悬停高亮胶囊，退出项红色警示，并自动跟随浅色 / 深色主题"
+                                        <TextBlock Text="· 托盘右键菜单改版并收紧尺寸：圆角卡片 + 品牌头部（图标 / 名称 / 版本号），线性图标、悬停高亮胶囊，退出项红色警示，并自动跟随浅色 / 深色主题"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 飞牛端同步升级：手机端底部导航液态玻璃、设置独立整页、便签导航高亮修复"
+                                        <TextBlock Text="· 图标去除灰色阴影与重影，关于页与深色托盘图标同步更新；深色模式正文墨色自动适配"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 飞牛端同步升级：手机端底部类玻璃导航、设置独立整页、便签导航高亮修复、深色正文可读性修复"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>

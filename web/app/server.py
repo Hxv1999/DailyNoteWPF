@@ -48,6 +48,7 @@ _lock = threading.Lock()
 
 DEFAULT_SETTINGS = {
     "theme": "light",           # light / dark / system
+    "icon_style": "auto",       # auto（跟随主题） / light / dark
     "paper_color": "经典",
     "default_font": "",         # 编辑器默认字体；空表示浏览器/系统默认
     "data_dir": "",             # 笔记存放目录；为空表示用 ROOT_DIR（容器挂载的 /data）
@@ -542,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.9-3"})
+            return self._send(200, {"ok": True, "version": "1.0.9-4"})
 
         if path == "/api/data-dir":
             s = load_settings()

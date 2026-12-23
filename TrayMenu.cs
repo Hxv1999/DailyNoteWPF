@@ -72,24 +72,24 @@ namespace DailyNote
         public TrayMenu()
         {
             AutoSize = false;
-            Size = new Size(228, 170);
+            Size = new Size(188, 138);
             DropShadowEnabled = true;
             ShowImageMargin = false;
             ShowCheckMargin = false;
-            Padding = new Padding(6);
-            Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Regular, GraphicsUnit.Point);
-            TitleFont = new Font("Microsoft YaHei UI", 10.5f, FontStyle.Bold, GraphicsUnit.Point);
-            VersionFont = new Font("Segoe UI", 8.25f, FontStyle.Regular, GraphicsUnit.Point);
+            Padding = new Padding(5);
+            Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Regular, GraphicsUnit.Point);
+            TitleFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold, GraphicsUnit.Point);
+            VersionFont = new Font("Segoe UI", 8f, FontStyle.Regular, GraphicsUnit.Point);
             Renderer = new TrayMenuRenderer(this);
             SetTheme(false, Color.FromArgb(0x3F, 0x6E, 0xA8));
 
             header = new ToolStripMenuItem("每日速记")
             {
                 Tag = "header", Enabled = false, AutoSize = false,
-                Size = new Size(216, 52), Margin = Padding.Empty, Padding = Padding.Empty
+                Size = new Size(180, 44), Margin = Padding.Empty, Padding = Padding.Empty
             };
             Items.Add(header);
-            Items.Add(new ToolStripSeparator { AutoSize = false, Size = new Size(216, 11), Margin = Padding.Empty });
+            Items.Add(new ToolStripSeparator { AutoSize = false, Size = new Size(180, 9), Margin = Padding.Empty });
         }
 
         public void SetTheme(bool dark, Color? accent = null)
@@ -115,7 +115,7 @@ namespace DailyNote
         {
             var it = new ToolStripMenuItem(text)
             {
-                Tag = icon, AutoSize = false, Size = new Size(216, 40),
+                Tag = icon, AutoSize = false, Size = new Size(180, 32),
                 Margin = Padding.Empty, Padding = Padding.Empty, Font = Font,
                 ForeColor = danger ? Palette.DangerText : Palette.Text
             };
@@ -134,9 +134,9 @@ namespace DailyNote
                 float s = UiScale;
                 foreach (ToolStripItem it in Items)
                 {
-                    if (it == header) it.Size = ScaleSize(216, 52, s);
-                    else if (it is ToolStripSeparator) it.Size = ScaleSize(216, 11, s);
-                    else it.Size = ScaleSize(216, 40, s);
+                    if (it == header) it.Size = ScaleSize(180, 44, s);
+                    else if (it is ToolStripSeparator) it.Size = ScaleSize(180, 9, s);
+                    else it.Size = ScaleSize(180, 32, s);
                 }
                 ApplyMetrics();
             }
@@ -150,7 +150,7 @@ namespace DailyNote
         private void ApplyMetrics()
         {
             float s = UiScale;
-            int pad = (int)Math.Round(6 * s);
+            int pad = (int)Math.Round(5 * s);
             int itemW = 0, totalH = 0;
             foreach (ToolStripItem it in Items)
             {
@@ -180,7 +180,7 @@ namespace DailyNote
         private void UpdateRoundRegion()
         {
             if (Width <= 0 || Height <= 0) return;
-            int r = (int)Math.Round(12 * UiScale);
+            int r = (int)Math.Round(10 * UiScale);
             using (var path = TrayMenuRenderer.RoundRect(new Rectangle(0, 0, Width, Height), r))
             {
                 var old = Region;
@@ -243,7 +243,7 @@ namespace DailyNote
             var pal = menu.Palette;
             float s = menu.UiScale;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = RoundRect(new RectangleF(0, 0, e.ToolStrip.Width, e.ToolStrip.Height), 12 * s))
+            using (var path = RoundRect(new RectangleF(0, 0, e.ToolStrip.Width, e.ToolStrip.Height), 10 * s))
             using (var b = new SolidBrush(pal.Bg))
                 g.FillPath(b, path);
         }
@@ -255,7 +255,7 @@ namespace DailyNote
             float s = menu.UiScale;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float inset = 0.5f;
-            using (var path = RoundRect(new RectangleF(inset, inset, e.ToolStrip.Width - inset * 2, e.ToolStrip.Height - inset * 2), 11.5f * s))
+            using (var path = RoundRect(new RectangleF(inset, inset, e.ToolStrip.Width - inset * 2, e.ToolStrip.Height - inset * 2), 9.5f * s))
             using (var pen = new Pen(pal.Border, 1f))
                 g.DrawPath(pen, path);
         }
@@ -275,7 +275,7 @@ namespace DailyNote
             var rect = new RectangleF(0, 0, e.Item.Width, e.Item.Height);
             if (selected)
             {
-                using (var path = RoundRect(rect, 8 * s))
+                using (var path = RoundRect(rect, 7 * s))
                 using (var b = new SolidBrush(danger ? pal.DangerHoverBg : pal.HoverBg))
                     g.FillPath(b, path);
             }
@@ -285,27 +285,27 @@ namespace DailyNote
             Color ic = selected
                 ? (danger ? pal.DangerHoverText : pal.HoverIcon)
                 : (danger ? pal.DangerText : pal.Icon);
-            using (var pen = new Pen(ic, 1.7f * s)
+            using (var pen = new Pen(ic, 1.5f * s)
             {
                 StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round
             })
             {
-                float cx = 19 * s, cy = e.Item.Height / 2f;
+                float cx = 16 * s, cy = e.Item.Height / 2f;
                 if (icon == TrayActionIcon.Open)
                 {
                     // 主窗口：圆角窗口轮廓 + 标题栏分隔线
-                    float w = 18 * s, h = 15 * s;
+                    float w = 15 * s, h = 12.5f * s;
                     var wr = new RectangleF(cx - w / 2, cy - h / 2, w, h);
-                    using (var wp = RoundRect(wr, 3.5f * s))
+                    using (var wp = RoundRect(wr, 3f * s))
                         g.DrawPath(pen, wp);
-                    g.DrawLine(pen, wr.X + 1.5f * s, wr.Y + 5.5f * s, wr.Right - 1.5f * s, wr.Y + 5.5f * s);
+                    g.DrawLine(pen, wr.X + 1.2f * s, wr.Y + 4.5f * s, wr.Right - 1.2f * s, wr.Y + 4.5f * s);
                 }
                 else if (icon == TrayActionIcon.Exit)
                 {
                     // 退出：电源符号
-                    float r = 7.5f * s;
-                    g.DrawArc(pen, cx - r, cy - r + 1.5f * s, r * 2, r * 2, -52, 284);
-                    g.DrawLine(pen, cx, cy - r - 1.5f * s, cx, cy - 1.5f * s);
+                    float r = 6.5f * s;
+                    g.DrawArc(pen, cx - r, cy - r + 1.2f * s, r * 2, r * 2, -52, 284);
+                    g.DrawLine(pen, cx, cy - r - 1.2f * s, cx, cy - 1.2f * s);
                 }
             }
         }
@@ -327,18 +327,18 @@ namespace DailyNote
             {
                 if (IsHeader(e.Item))
                 {
-                    float pad = 14 * s;
+                    float pad = 11 * s;
                     float cy = e.Item.Height / 2f;
                     float tx = pad;
                     if (menu.Logo != null)
                     {
-                        float ls = 27 * s;
+                        float ls = 22 * s;
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.DrawImage(menu.Logo, new RectangleF(pad, cy - ls / 2f, ls, ls));
-                        tx = pad + ls + 10 * s;
+                        tx = pad + ls + 8 * s;
                     }
                     using (var tb = new SolidBrush(pal.Text))
-                        g.DrawString("每日速记", menu.TitleFont, tb, new RectangleF(tx, 0, e.Item.Width - tx - pad - 50 * s, e.Item.Height), sf);
+                        g.DrawString("每日速记", menu.TitleFont, tb, new RectangleF(tx, 0, e.Item.Width - tx - pad - 44 * s, e.Item.Height), sf);
                     if (!string.IsNullOrEmpty(menu.VersionText))
                     {
                         using (var vb = new SolidBrush(pal.Sub))
@@ -356,10 +356,10 @@ namespace DailyNote
                 Color color = selected
                     ? (danger ? pal.DangerHoverText : pal.HoverText)
                     : (danger ? pal.DangerText : pal.Text);
-                float x = 45 * s;
+                float x = 37 * s;
                 using (var b = new SolidBrush(color))
                     g.DrawString(e.Item.Text, e.TextFont ?? e.Item.Font, b,
-                        new RectangleF(x, 0, e.Item.Width - x - 8 * s, e.Item.Height), sf);
+                        new RectangleF(x, 0, e.Item.Width - x - 6 * s, e.Item.Height), sf);
             }
         }
 
@@ -370,7 +370,7 @@ namespace DailyNote
             float s = menu.UiScale;
             g.SmoothingMode = SmoothingMode.None;
             using (var pen = new Pen(pal.Sep, 1f))
-                g.DrawLine(pen, 14 * s, e.Item.Height / 2f, e.Item.Width - 14 * s, e.Item.Height / 2f);
+                g.DrawLine(pen, 11 * s, e.Item.Height / 2f, e.Item.Width - 11 * s, e.Item.Height / 2f);
         }
     }
 }

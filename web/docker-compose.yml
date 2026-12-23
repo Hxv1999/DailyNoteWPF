@@ -1,6 +1,6 @@
 services:
   dailynote:
-    image: dailynote-web:1.0.9-3
+    image: dailynote-web:1.0.9-4
     build: .
     container_name: dailynote
     restart: unless-stopped

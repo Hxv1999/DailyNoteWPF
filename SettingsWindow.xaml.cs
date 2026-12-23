@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Navigation;
 
 namespace DailyNote
@@ -78,7 +79,7 @@ namespace DailyNote
             alphaSlider.Value = cur.transparency;
             InitDefaultFontCombo();
             Ui.UseCustomCaption(this, 38, false);
-            SourceInitialized += (s, e) => Theme.Apply(cur, this);
+            SourceInitialized += (s, e) => ApplyWindowTheme(cur);
             RefreshFolderText();
             BuildColorGrid();
             InitRules();
@@ -235,9 +236,19 @@ namespace DailyNote
         private void CloseBtn_Click(object sender, RoutedEventArgs e)
         {
             (Owner as MainWindow)?.PreviewTheme(orig);
-            Theme.Apply(orig, this);
+            ApplyWindowTheme(orig);
             DialogResult = false;
             Close();
+        }
+
+        private void ApplyWindowTheme(Store.Settings s)
+        {
+            Theme.Apply(s, this);
+            if (aboutLogo != null)
+            {
+                var name = Theme.IsDark(s) ? "app_logo_dark.png" : "app_logo.png";
+                aboutLogo.Source = new BitmapImage(new Uri("pack://application:,,," + "/" + name));
+            }
         }
 
         private void SyncPage()
@@ -262,7 +273,7 @@ namespace DailyNote
         private void Preview()
         {
             (Owner as MainWindow)?.PreviewTheme(cur);
-            Theme.Apply(cur, this);
+            ApplyWindowTheme(cur);
         }
 
         // ---------- 存储 ----------
@@ -630,7 +641,7 @@ namespace DailyNote
         private void CancelBtn_Click(object sender, RoutedEventArgs e)
         {
             (Owner as MainWindow)?.PreviewTheme(orig);
-            Theme.Apply(orig, this);
+            ApplyWindowTheme(orig);
             DialogResult = false;
             Close();
         }

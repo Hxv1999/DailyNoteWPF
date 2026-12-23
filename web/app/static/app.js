@@ -75,9 +75,47 @@
   function rules() { return state.settings ? state.settings.rules : AN.DEFAULT_RULES(); }
 
   // ---------- 主题 ----------
+  // 桌面端写入的 HTML 会为每段文字带内联 color:#1F2D3D；深色纸张下会变成深字深底。
+  // 这里只清理「默认深色墨迹」（暗色低饱和），保留用户主动选的红/蓝等彩色文字。
+  function parseInkRgb(s) {
+    if (!s) return null;
+    s = String(s).trim().toLowerCase();
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/.exec(s);
+    if (m) {
+      var h = m[1];
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    }
+    m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(s);
+    if (m) return [+m[1], +m[2], +m[3]];
+    return null;
+  }
+  function isDefaultDarkInk(s) {
+    var c = parseInkRgb(s);
+    if (!c) return false;
+    var mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]);
+    return mx < 100 && (mx - mn) < 60;
+  }
+  function normalizeEditorInk() {
+    var root = $('editor');
+    if (!root) return;
+    var nodes = [root].concat(Array.prototype.slice.call(root.querySelectorAll('*')));
+    nodes.forEach(function (el) {
+      var col = el.style && el.style.color;
+      if (col && isDefaultDarkInk(col)) el.style.color = '';
+      if (el.hasAttribute && el.hasAttribute('color') && isDefaultDarkInk(el.getAttribute('color'))) {
+        el.removeAttribute('color');
+      }
+    });
+  }
+  function setEditorHtml(html) {
+    $('editor').innerHTML = html || '';
+    normalizeEditorInk();
+  }
   function applyTheme() {
     var dark = isDark();
     document.body.classList.toggle('dark', dark);
+    if (dark) normalizeEditorInk();
     var pc = (state.settings && state.settings.paper_color) || '经典';
     var colors = PAPER_COLORS[pc] || PAPER_COLORS['经典'];
     $('editor').style.background = dark ? colors.dark : colors.light;
@@ -85,10 +123,20 @@
     // 手机浏览器顶栏颜色与页面背景融合
     var meta = $('metaThemeColor');
     if (meta) meta.setAttribute('content', dark ? '#1a1f26' : '#f9fbfd');
+    // 应用图标：默认跟随主题（深色模式使用深色图标），也可在设置中固定浅色/深色
+    var iconStyle = (state.settings && state.settings.icon_style) || 'auto';
+    var iconSrc = (iconStyle === 'dark' || (iconStyle === 'auto' && dark)) ? 'favicon_dark.png' : 'favicon.png';
+    var logo = $('brandLogo');
+    if (logo && logo.getAttribute('src') !== iconSrc) logo.setAttribute('src', iconSrc);
+    var favLink = $('faviconLink');
+    if (favLink) favLink.setAttribute('href', iconSrc);
     // 设置面板分段按钮
     var mode = state.settings ? state.settings.theme : 'light';
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-v') === mode);
+    });
+    document.querySelectorAll('#iconSeg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-v') === iconStyle);
     });
     var sel = $('paperColor');
     if (sel) sel.value = pc;
@@ -260,7 +308,7 @@
     state.stickies.forEach(function (x) { if (x.id === id) st = x; });
     if (!st) return;
     state.currentStickyId = id;
-    $('editor').innerHTML = st.html || '';
+    setEditorHtml(st.html || '');
     $('curDate').textContent = '📌 ' + st.name;
     state.dirty = false;
     state.lastUpdated = st.updated || '';
@@ -355,7 +403,7 @@
     $('curDate').textContent = date + (date === todayStr() ? '（今天）' : '');
     renderDates();
     api('/api/note?date=' + encodeURIComponent(date)).then(function (r) {
-      $('editor').innerHTML = r.html || '';
+      setEditorHtml(r.html || '');
       state.dirty = false;
       state.lastUpdated = r.updated || '';
       resetUndoStack();
@@ -405,7 +453,7 @@
           if (cur) {
             var caret = getCaretGlobalOffset();
             state.applyingRemote = true;
-            $('editor').innerHTML = cur.html || '';
+            setEditorHtml(cur.html || '');
             $('curDate').textContent = '📌 ' + cur.name;
             state.lastUpdated = cur.updated || '';
             state.dirty = false;
@@ -429,7 +477,7 @@
       // 对端改了：整篇重载并恢复光标，避免打断用户（此时本地无未保存内容）。
       var caret = getCaretGlobalOffset();
       state.applyingRemote = true;
-      $('editor').innerHTML = r.html || '';
+      setEditorHtml(r.html || '');
       state.lastUpdated = remote;
       state.dirty = false;
       resetUndoStack();
@@ -1346,6 +1394,8 @@
   function saveSettings() {
     var themeBtn = document.querySelector('#themeSeg button.active');
     state.settings.theme = themeBtn ? themeBtn.getAttribute('data-v') : 'light';
+    var iconBtn = document.querySelector('#iconSeg button.active');
+    state.settings.icon_style = iconBtn ? iconBtn.getAttribute('data-v') : 'auto';
     state.settings.paper_color = $('paperColor').value;
     state.settings.default_font = $('defaultFont') ? $('defaultFont').value : '';
     // 数据目录也随「保存设置」一起提交：用户改了路径后习惯点底部的保存按钮，
@@ -1631,6 +1681,12 @@
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
       b.addEventListener('click', function () {
         document.querySelectorAll('#themeSeg button').forEach(function (x) { x.classList.remove('active'); });
+        b.classList.add('active');
+      });
+    });
+    document.querySelectorAll('#iconSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('#iconSeg button').forEach(function (x) { x.classList.remove('active'); });
         b.classList.add('active');
       });
     });

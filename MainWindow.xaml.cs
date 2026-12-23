@@ -55,6 +55,8 @@ namespace DailyNote
         private bool suppressSearch;
         private System.Windows.Forms.NotifyIcon trayIcon;
         private TrayMenu trayMenu;
+        private bool? lastTrayIconDark;
+        private bool? lastBrandDark;
         private Hyperlink rightClickedLink;
 
         // 自定义撤销/重做：原生 Undo 栈会被自动编号/自动超链接的代码级改写破坏，
@@ -1076,19 +1078,14 @@ namespace DailyNote
             try
             {
                 trayIcon = new System.Windows.Forms.NotifyIcon();
-                var info = Application.GetResourceStream(new Uri("pack://application:,,,/app.ico"));
-                if (info != null)
-                {
-                    using (var s = info.Stream)
-                        trayIcon.Icon = new System.Drawing.Icon(s);
-                }
-                else trayIcon.Icon = System.Drawing.SystemIcons.Application;
                 trayIcon.Text = "每日速记";
                 trayIcon.Visible = false;
                 trayIcon.DoubleClick += (s, e) => RestoreFromTray();
+                lastTrayIconDark = null;
+                ApplyTrayIcon();
 
                 var menu = new TrayMenu();
-                menu.SetBrand(LoadTrayLogo(), "v" + UpdateService.DisplayVersion);
+                lastBrandDark = null;
                 ApplyTrayMenuTheme(menu);
                 var showItem = menu.AddAction("显示主窗口", TrayActionIcon.Open, false);
                 showItem.Click += (s, e) => RestoreFromTray();
@@ -1101,21 +1098,49 @@ namespace DailyNote
             catch { trayIcon = null; }
         }
 
-        // 托盘右键菜单主题：每次弹出前按当前浅色/深色与强调色刷新
+        // 托盘图标随应用浅色/深色主题切换为对应的居中放大版图标
+        private void ApplyTrayIcon()
+        {
+            if (trayIcon == null) return;
+            bool dark = Theme.IsDark(cfg);
+            if (lastTrayIconDark == dark) return;
+            lastTrayIconDark = dark;
+            try
+            {
+                var name = dark ? "app_dark.ico" : "app.ico";
+                var info = Application.GetResourceStream(new Uri("pack://application:,,," + "/" + name));
+                if (info != null)
+                {
+                    using (var s = info.Stream)
+                        trayIcon.Icon = new System.Drawing.Icon(s);
+                }
+                else trayIcon.Icon = System.Drawing.SystemIcons.Application;
+            }
+            catch { trayIcon.Icon = System.Drawing.SystemIcons.Application; }
+        }
+
+        // 托盘右键菜单主题：每次弹出前按当前浅色/深色与强调色刷新，并同步品牌图标
         private void ApplyTrayMenuTheme(TrayMenu menu)
         {
             System.Drawing.Color? accent = null;
             var acc = Application.Current.Resources["Accent"] as SolidColorBrush;
             if (acc != null)
                 accent = System.Drawing.Color.FromArgb(acc.Color.A, acc.Color.R, acc.Color.G, acc.Color.B);
-            menu.SetTheme(Theme.IsDark(cfg), accent);
+            bool dark = Theme.IsDark(cfg);
+            menu.SetTheme(dark, accent);
+            if (lastBrandDark != dark)
+            {
+                lastBrandDark = dark;
+                menu.SetBrand(LoadTrayLogo(dark), "v" + UpdateService.DisplayVersion);
+            }
         }
 
-        private static System.Drawing.Image LoadTrayLogo()
+        private static System.Drawing.Image LoadTrayLogo(bool dark)
         {
             try
             {
-                var info = Application.GetResourceStream(new Uri("pack://application:,,,/app_logo.png"));
+                var name = dark ? "app_logo_dark.png" : "app_logo.png";
+                var info = Application.GetResourceStream(new Uri("pack://application:,,," + "/" + name));
                 if (info != null)
                 {
                     using (var s = info.Stream)
@@ -1156,6 +1181,8 @@ namespace DailyNote
         private void ApplyTheme()
         {
             Theme.Apply(cfg, this);
+            ApplyTrayIcon();
+            if (trayMenu != null) ApplyTrayMenuTheme(trayMenu);
             if (pinBtn != null)
                 pinBtn.Foreground = pinned
                     ? (Brush)Application.Current.Resources["BarText"]

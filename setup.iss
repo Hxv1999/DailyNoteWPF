@@ -1,5 +1,5 @@
 ﻿#define MyAppName "每日速记"
-#define MyAppVersion "1.0.9-3"
+#define MyAppVersion "1.0.9-4"
 #define MyAppPublisher "少年如故"
 #define MyAppURL "https://github.com/Hxv1999/DailyNoteWPF"
 #define MyAppExeName "每日速记.exe"
@@ -10,8 +10,8 @@ AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
-; 安装包显示版本为 1.0.9-3；文件属性里的数值版本仍用四段数字
-VersionInfoVersion=1.0.9.3
+; 安装包显示版本为 1.0.9-4；文件属性里的数值版本仍用四段数字
+VersionInfoVersion=1.0.9.4
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
@@ -22,7 +22,7 @@ DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
 AllowNoIcons=yes
 OutputDir=installer
-OutputBaseFilename=每日速记_1.0.9-3_安装包
+OutputBaseFilename=每日速记_1.0.9-4_安装包
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
@@ -42,7 +42,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "quicklaunch"; Description: "创建「开始」菜单快捷方式"; GroupDescription: "附加任务:"
 
 [Files]
-Source: "publish_v103_04\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "publish_v104\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ui.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "使用说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 

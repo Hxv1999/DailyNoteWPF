@@ -56,7 +56,7 @@ body {
   border-bottom: 1px solid var(--border);
 }
 .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.logo { width: 24px; height: 24px; object-fit: contain; border-radius: 5px; flex: none; }
+.logo { width: 28px; height: 28px; object-fit: contain; border-radius: 6px; flex: none; }
 .title { font-size: 16px; font-weight: 700; letter-spacing: .5px; white-space: nowrap; }
 .icon-btn {
   display: inline-flex; align-items: center; justify-content: center;
@@ -393,7 +393,7 @@ select {
 .sticky-item .st-ops span { padding: 0 3px; cursor: pointer; }
 
 /* =====================================================================
-   手机端底部悬浮玻璃导航（iPhone 液态玻璃质感，参考飞牛音乐）
+   手机端底部悬浮玻璃导航（毛玻璃质感，参考飞牛音乐）
    仅窄屏生效；宽屏/桌面端完全隐藏，保持原有侧栏布局
    ===================================================================== */
 .mobile-nav { display: none; }
@@ -442,7 +442,7 @@ select {
   /* 顶部栏：手机端精简，设置入口交给底部导航 */
   #topbar { padding: 0 14px; height: 50px; background: var(--bg); border-bottom-color: transparent; }
   #settingsBtn { display: none; }
-  .brand .logo { width: 22px; height: 22px; }
+  .brand .logo { width: 26px; height: 26px; border-radius: 6px; }
   .title { font-size: 16px; }
 
   /* 速记页：工具栏单行横向滚动，不换行堆高 */
@@ -490,7 +490,7 @@ select {
   body[data-mtab="stickies"] .sticky-item .st-ops { opacity: 1; font-size: 14px; }
   body[data-mtab="stickies"] .sticky-head .mini-btn { padding: 6px 12px; border-radius: 10px; font-size: 13px; }
 
-  /* 底部悬浮玻璃导航：iPhone 液态玻璃 */
+  /* 底部悬浮玻璃导航：毛玻璃质感 */
   .mobile-nav {
     display: flex; align-items: center;
     position: fixed; left: 16px; right: 16px;
@@ -660,7 +660,7 @@ select {
 }
 
 /* =====================================================================
-   手机端 v2：iPhone Liquid Glass 深化 / 设置独立整页 / 便签编辑态
+   手机端 v2：玻璃质感导航深化 / 设置独立整页 / 便签编辑态
    ===================================================================== */
 .m-back-sticky { display: none; }
 
@@ -724,7 +724,7 @@ select {
     opacity: 0; pointer-events: none;
   }
 
-  /* ===== iPhone Liquid Glass 玻璃导航 ===== */
+  /* ===== 手机端玻璃质感导航 ===== */
   .mobile-nav {
     height: 64px; padding: 6px; left: 14px; right: 14px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
@@ -767,7 +767,7 @@ select {
   body.dark .mobile-nav::before { background: linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,.02) 62%, transparent); }
   body.dark .mobile-nav::after { background: radial-gradient(60% 100% at 50% 100%, rgba(90,140,255,.42), transparent 72%); }
 
-  /* 选中指示器：液态玻璃镜片胶囊 */
+  /* 选中指示器：玻璃镜片胶囊 */
   .mnav-indicator {
     z-index: 1; top: 5px; bottom: 5px; border-radius: 999px;
     background:
@@ -886,7 +886,7 @@ select {
 }
 
 /* =====================================================================
-   手机端 Liquid Glass 深化：流动高光、虹彩玻璃边、镜片回弹、触觉反馈
+   手机端玻璃质感深化：流动高光、虹彩玻璃边、镜片回弹、触觉反馈
    ===================================================================== */
 @media (max-width: 700px) {
   #main {
