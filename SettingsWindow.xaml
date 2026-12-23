@@ -602,15 +602,12 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.8.8 本次更新（Windows）" FontSize="12" FontWeight="Bold"
+                                        <TextBlock Text="v1.0.9-3 本次更新（Windows）" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 应用图标全面换新：窗口、任务栏、托盘、桌面快捷方式与安装包统一使用最新图标"
+                                        <TextBlock Text="· 托盘右键菜单全新改版：圆角卡片 + 品牌头部（图标 / 名称 / 版本号），线性图标、悬停高亮胶囊，退出项红色警示，并自动跟随浅色 / 深色主题"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 图标改为圆角卡片版本（透明四角），桌面与任务栏不再出现白底套小图"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 飞牛端同步升级：手机浏览器预览新增底部悬浮玻璃导航（速记 / 便签 / 设置）与新图标"
+                                        <TextBlock Text="· 飞牛端同步升级：手机端底部导航液态玻璃、设置独立整页、便签导航高亮修复"
                                                    FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>

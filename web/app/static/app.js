@@ -116,6 +116,7 @@
       prev.textContent = key === todayStr() || key.indexOf(todayStr() + '-') === 0 ? '今天' : '';
       item.appendChild(label); item.appendChild(prev);
       item.addEventListener('click', function () {
+        haptic(6);
         switchDate(key);
         if (isNarrow()) setMobileTab('notes');  // 竖屏选完日期自动收起
       });
@@ -265,7 +266,8 @@
     state.lastUpdated = st.updated || '';
     resetUndoStack(); updateCounts(); setSaveState('已保存');
     renderStickyList(); renderDates();
-    if (isNarrow()) setMobileTab('notes');
+    // 打开便签后在编辑区查看，但底部导航仍停留在「便签」页
+    if (isNarrow()) { haptic(8); setMobileTab('sticky-edit'); }
   }
 
   function newSticky() {
@@ -413,6 +415,7 @@
           } else {
             state.currentStickyId = null;
             switchDate(todayStr());
+            if (isNarrow()) applyMobileTab('notes');
           }
         }
       }
@@ -1268,11 +1271,42 @@
     renderRules();
     loadDataDir();
     applyTheme();
-    $('settingsPanel').style.display = 'flex';
+    var closeBtn = $('closeSettings');
+    if (closeBtn) closeBtn.textContent = '✕';
+    var panel = $('settingsPanel');
+    if (state.settingsCloseTimer) {
+      clearTimeout(state.settingsCloseTimer);
+      state.settingsCloseTimer = null;
+    }
+    panel.classList.remove('closing');
+    panel.style.display = 'flex';
   }
-  function closeSettings() {
-    $('settingsPanel').style.display = 'none';
-    if (mnavSettingsOpen) syncNavAfterSettingsClosed();
+  function closeSettings(instant) {
+    var panel = $('settingsPanel');
+    var wasOpen = mnavSettingsOpen;
+    mnavSettingsOpen = false;
+    var hide = function () {
+      panel.style.display = 'none';
+      panel.classList.remove('closing');
+      state.settingsCloseTimer = null;
+    };
+    if (panel.style.display !== 'none' && isNarrow() && !instant) {
+      // 手机端设置是一整页：先播放滑出动画再隐藏
+      if (state.settingsCloseTimer) clearTimeout(state.settingsCloseTimer);
+      panel.classList.add('closing');
+      state.settingsCloseTimer = setTimeout(hide, 230);
+    } else {
+      hide();
+    }
+    if (wasOpen) {
+      if (isNarrow()) {
+        var back = state.settingsReturnTab || 'notes';
+        if (back === 'settings' || back === 'dates') back = 'notes';
+        applyMobileTab(back, { fromSettings: true });
+      } else {
+        positionNavIndicator();
+      }
+    }
   }
   function applyDataDir(showToast) {
     var p = $('dataDirInput').value.trim();
@@ -1381,11 +1415,18 @@
 
   // ---------- 手机端底部悬浮玻璃导航 ----------
   var mnavSettingsOpen = false;
+  var lastNavKey = null;
+  // 触觉反馈：Android / Chrome 与部分 WebView 支持 navigator.vibrate；iOS Safari 无此 API 时静默忽略
+  function haptic(ms) {
+    try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) { }
+  }
+  function navKeyFor(tab) { return tab === 'sticky-edit' ? 'stickies' : tab; }
   function positionNavIndicator(activeKey) {
     var nav = $('mobileNav');
     var ind = $('mnavIndicator');
     if (!nav || !ind) return;
     var key = activeKey || (mnavSettingsOpen ? 'settings' : (state.mtab || 'notes'));
+    key = navKeyFor(key);
     var item = nav.querySelector('.mnav-item[data-mtab="' + key + '"]');
     if (!item || !item.offsetWidth) return;
     nav.querySelectorAll('.mnav-item').forEach(function (b) {
@@ -1393,15 +1434,40 @@
     });
     ind.style.width = item.offsetWidth + 'px';
     ind.style.transform = 'translateX(' + item.offsetLeft + 'px)';
+    // 切换分类时镜片指示器做一次「液态回弹」放大高光
+    if (lastNavKey && lastNavKey !== key) {
+      ind.classList.remove('lens-pop');
+      void ind.offsetWidth;
+      ind.classList.add('lens-pop');
+      clearTimeout(ind._popTimer);
+      ind._popTimer = setTimeout(function () { ind.classList.remove('lens-pop'); }, 560);
+    }
+    lastNavKey = key;
   }
-  function setMobileTab(tab) {
-    if (tab !== 'notes' && tab !== 'stickies') tab = 'notes';
-    mnavSettingsOpen = false;
+  // 统一的手机端页面切换；注意 'sticky-edit' 表示正在编辑某条便签，导航仍高亮「便签」
+  function applyMobileTab(tab, opts) {
+    opts = opts || {};
+    if (tab !== 'notes' && tab !== 'stickies' && tab !== 'sticky-edit' && tab !== 'dates') tab = 'notes';
+    if (tab === 'sticky-edit' && !state.currentStickyId) tab = 'stickies';
+    // 从便签编辑回到「速记」：恢复按日期显示当前笔记，不能继续显示便签内容
+    if (tab === 'notes' && state.currentStickyId && !opts.keepSticky) {
+      switchDate(state.current || todayStr());
+    }
     state.mtab = tab;
     document.body.setAttribute('data-mtab', tab);
     if (tab !== 'notes') hideContextMenu();
     if (tab === 'stickies') renderStickyList();
     positionNavIndicator(tab);
+  }
+  function setMobileTab(tab) {
+    // 若设置页正开着，点底部其它导航时直接把设置页收起
+    if (mnavSettingsOpen) {
+      mnavSettingsOpen = false;
+      var panel = $('settingsPanel');
+      if (state.settingsCloseTimer) { clearTimeout(state.settingsCloseTimer); state.settingsCloseTimer = null; }
+      if (panel) { panel.classList.remove('closing'); panel.style.display = 'none'; }
+    }
+    applyMobileTab(tab);
   }
   // 速记列表（日期筛选 / 搜索）不是独立分类，从速记页进入、选完自动回到速记页
   function openDatesSheet() {
@@ -1411,13 +1477,20 @@
     positionNavIndicator(state.mtab || 'notes');
   }
   function openSettingsFromNav() {
-    mnavSettingsOpen = true;
+    if (isNarrow()) {
+      if (!mnavSettingsOpen) {
+        var cur = state.mtab || 'notes';
+        if (cur === 'dates') cur = 'notes';
+        state.settingsReturnTab = cur;
+      }
+      mnavSettingsOpen = true;
+      // 手机端设置是独立整页（不是弹窗），用 data-mtab="settings" 驱动页面切换
+      document.body.setAttribute('data-mtab', 'settings');
+    } else {
+      mnavSettingsOpen = true;
+    }
     positionNavIndicator('settings');
     openSettings();
-  }
-  function syncNavAfterSettingsClosed() {
-    mnavSettingsOpen = false;
-    positionNavIndicator();
   }
   function initMobileNav() {
     var nav = $('mobileNav');
@@ -1426,14 +1499,17 @@
     nav.querySelectorAll('.mnav-item').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var tab = btn.getAttribute('data-mtab');
+        haptic(10);
         if (tab === 'settings') { openSettingsFromNav(); return; }
         setMobileTab(tab);
       });
     });
     var openDates = $('openDatesBtn');
-    if (openDates) openDates.addEventListener('click', openDatesSheet);
+    if (openDates) openDates.addEventListener('click', function () { haptic(8); openDatesSheet(); });
+    var backStickies = $('backStickiesBtn');
+    if (backStickies) backStickies.addEventListener('click', function () { haptic(8); setMobileTab('stickies'); });
     var backDates = $('datesBackBtn');
-    if (backDates) backDates.addEventListener('click', function () { setMobileTab('notes'); });
+    if (backDates) backDates.addEventListener('click', function () { haptic(8); setMobileTab('notes'); });
     positionNavIndicator(state.mtab || 'notes');
     // 软键盘弹出时隐藏底部导航，避免悬在键盘上方
     if (window.visualViewport) {
@@ -1548,8 +1624,8 @@
       post('/api/settings', state.settings).then(applyTheme);
     });
     $('settingsBtn').addEventListener('click', openSettings);
-    $('closeSettings').addEventListener('click', closeSettings);
-    $('saveSettings').addEventListener('click', saveSettings);
+    $('closeSettings').addEventListener('click', function () { haptic(8); closeSettings(); });
+    $('saveSettings').addEventListener('click', function () { haptic(12); saveSettings(); });
     $('applyDataDir').addEventListener('click', applyDataDir);
     $('dirSelect').addEventListener('change', function () { $('dataDirInput').value = this.value; });
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
@@ -1642,6 +1718,7 @@
                     newNote: newNote, loadDates: loadDates, openSticky: openSticky,
                     toggleCalendar: toggleCalendar, setSectionCollapsed: setSectionCollapsed,
                     setMobileTab: setMobileTab, openDatesSheet: openDatesSheet, positionNavIndicator: positionNavIndicator,
+                    openSettingsFromNav: openSettingsFromNav, closeSettings: closeSettings,
                     deleteNoteItem: deleteNoteItem, openMoveTime: openMoveTime, doMoveTime: doMoveTime };
   }
 

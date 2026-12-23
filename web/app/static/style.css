@@ -658,3 +658,350 @@ select {
   #main { overflow: hidden; }
   html, body { overflow-x: hidden; }
 }
+
+/* =====================================================================
+   手机端 v2：iPhone Liquid Glass 深化 / 设置独立整页 / 便签编辑态
+   ===================================================================== */
+.m-back-sticky { display: none; }
+
+@media (max-width: 700px) {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", "Microsoft YaHei", sans-serif;
+  }
+  #topbar {
+    height: calc(50px + env(safe-area-inset-top, 0px));
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+  button, .mnav-item, .date-item, .sticky-item { touch-action: manipulation; }
+
+  /* iPhone 输入框字号 < 16px 会触发自动放大，统一提升到 16px */
+  #editor { font-size: 16px; }
+  .side-search input,
+  .fmt-select,
+  #settingsPanel input[type=text],
+  #settingsPanel input[type=number],
+  #settingsPanel select,
+  #dataDirInput,
+  .rule-row input[type=text],
+  .rule-row-input { font-size: 16px; }
+
+  /* 底部流动氛围光：给玻璃导航提供可折射的色彩（编辑区纸面下方透出） */
+  #main::before, #main::after {
+    content: ""; position: absolute; z-index: 1; pointer-events: none;
+    bottom: -80px; width: 260px; height: 260px; border-radius: 50%;
+    filter: blur(46px); opacity: .8;
+    animation: glassFloat 9s ease-in-out infinite alternate;
+  }
+  #main::before {
+    left: -60px;
+    background: radial-gradient(circle, rgba(104,150,255,.95), rgba(104,150,255,0) 68%);
+  }
+  #main::after {
+    right: -70px;
+    background: radial-gradient(circle, rgba(176,126,255,.9), rgba(255,150,205,.4) 55%, transparent 72%);
+    animation-delay: -4.5s;
+  }
+  body.dark #main::before { background: radial-gradient(circle, rgba(64,108,232,.8), transparent 68%); opacity: .62; }
+  body.dark #main::after { background: radial-gradient(circle, rgba(126,86,230,.75), rgba(56,136,220,.3) 55%, transparent 70%); opacity: .58; }
+
+  /* 便签编辑态：编辑区显示便签正文，底部导航仍高亮「便签」 */
+  body[data-mtab="sticky-edit"] #sidebar {
+    opacity: 0; transform: translateX(-14%); pointer-events: none;
+  }
+  body[data-mtab="sticky-edit"] .m-back-sticky {
+    display: inline-flex; align-items: center; gap: 2px; flex: none;
+    border: 1px solid var(--border); background: var(--card); color: var(--accent-text);
+    border-radius: 11px; padding: 5px 10px; font-size: 12px; font-weight: 600;
+    font-family: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  body[data-mtab="sticky-edit"] .m-back-sticky:active { transform: scale(.95); }
+  body[data-mtab="sticky-edit"] #openDatesBtn { display: none; }
+
+  /* 设置页打开时隐藏底层主界面，避免滑动过渡时透出 */
+  body[data-mtab="settings"] #editor-wrap,
+  body[data-mtab="settings"] #sidebar {
+    opacity: 0; pointer-events: none;
+  }
+
+  /* ===== iPhone Liquid Glass 玻璃导航 ===== */
+  .mobile-nav {
+    height: 64px; padding: 6px; left: 14px; right: 14px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    border-radius: 999px;
+    background:
+      linear-gradient(180deg, rgba(255,255,255,.60) 0%, rgba(255,255,255,.26) 46%, rgba(242,248,255,.42) 100%);
+    -webkit-backdrop-filter: blur(28px) saturate(210%) brightness(1.06);
+    backdrop-filter: blur(28px) saturate(210%) brightness(1.06);
+    border: 1px solid rgba(255,255,255,.60);
+    box-shadow:
+      0 18px 40px -10px rgba(24,44,90,.34),
+      0 6px 16px rgba(24,44,90,.12),
+      inset 0 1.5px 1px rgba(255,255,255,1),
+      inset 0 -1px 2px rgba(255,255,255,.40),
+      inset 0 0 22px rgba(255,255,255,.16);
+    will-change: transform;
+  }
+  .mobile-nav::before {
+    content: ""; position: absolute; z-index: 0; left: 12px; right: 12px; top: 0; height: 52%;
+    border-radius: 999px 999px 50% 50% / 999px 999px 100% 100%;
+    background: linear-gradient(180deg, rgba(255,255,255,.66), rgba(255,255,255,.10) 62%, transparent);
+    pointer-events: none;
+  }
+  .mobile-nav::after {
+    content: ""; position: absolute; z-index: 0; left: 26px; right: 26px; bottom: 0; height: 10px;
+    background: radial-gradient(60% 100% at 50% 100%, rgba(124,176,255,.50), transparent 72%);
+    filter: blur(3px); pointer-events: none; opacity: .85;
+  }
+  body.dark .mobile-nav {
+    background: linear-gradient(180deg, rgba(58,66,84,.64) 0%, rgba(28,33,44,.42) 48%, rgba(44,52,68,.54) 100%);
+    border-color: rgba(255,255,255,.16);
+    -webkit-backdrop-filter: blur(28px) saturate(180%) brightness(.95);
+    backdrop-filter: blur(28px) saturate(180%) brightness(.95);
+    box-shadow:
+      0 18px 40px -10px rgba(0,0,0,.62),
+      0 4px 12px rgba(0,0,0,.30),
+      inset 0 1px 1px rgba(255,255,255,.26),
+      inset 0 -1px 2px rgba(255,255,255,.08);
+  }
+  body.dark .mobile-nav::before { background: linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,.02) 62%, transparent); }
+  body.dark .mobile-nav::after { background: radial-gradient(60% 100% at 50% 100%, rgba(90,140,255,.42), transparent 72%); }
+
+  /* 选中指示器：液态玻璃镜片胶囊 */
+  .mnav-indicator {
+    z-index: 1; top: 5px; bottom: 5px; border-radius: 999px;
+    background:
+      radial-gradient(120% 100% at 50% 0%, rgba(255,255,255,1) 0%, rgba(255,255,255,.74) 42%, rgba(232,242,255,.56) 100%);
+    border: 1px solid rgba(255,255,255,.92);
+    box-shadow:
+      0 6px 14px -2px rgba(30,64,130,.24),
+      0 2px 4px rgba(30,64,130,.10),
+      inset 0 1.5px 1px rgba(255,255,255,1),
+      inset 0 -4px 8px rgba(140,190,255,.38);
+    overflow: hidden;
+    transition: transform .46s cubic-bezier(.3,1.38,.5,1), width .36s cubic-bezier(.22,1,.36,1);
+  }
+  .mnav-indicator::before {
+    content: ""; position: absolute; left: 14%; right: 14%; top: 2px; height: 44%;
+    border-radius: 999px;
+    background: linear-gradient(180deg, rgba(255,255,255,.98), rgba(255,255,255,0));
+  }
+  .mnav-indicator::after {
+    content: ""; position: absolute; left: 22%; right: 22%; bottom: 1px; height: 4px;
+    border-radius: 50%;
+    background: radial-gradient(50% 100% at 50% 100%, rgba(110,165,255,.6), transparent);
+  }
+  body.dark .mnav-indicator {
+    background: radial-gradient(120% 100% at 50% 0%, rgba(255,255,255,.36), rgba(255,255,255,.13) 52%, rgba(120,150,220,.20) 100%);
+    border-color: rgba(255,255,255,.24);
+    box-shadow:
+      0 4px 12px rgba(0,0,0,.36),
+      inset 0 1.5px 1px rgba(255,255,255,.38),
+      inset 0 -4px 8px rgba(80,120,220,.24);
+  }
+  .mnav-item { z-index: 2; }
+  .mnav-ico {
+    transition: transform .34s cubic-bezier(.34,1.56,.64,1), filter .25s ease;
+  }
+  .mnav-item.active .mnav-ico {
+    transform: translateY(-1px) scale(1.09);
+    filter: drop-shadow(0 2px 4px rgba(43,93,153,.28));
+  }
+  .mnav-label { transition: opacity .2s ease, transform .28s cubic-bezier(.34,1.56,.64,1); }
+  .mnav-item.active .mnav-label { transform: scale(1.04); font-weight: 700; }
+
+  /* ===== 手机端设置：独立整页（不再是弹窗） ===== */
+  /* 设置页从全局顶栏下方开始，顶栏「每日速记」保持不动、与其他页面完全一致 */
+  #settingsPanel {
+    z-index: 120; display: block;
+    top: calc(50px + env(safe-area-inset-top, 0px)); bottom: 0; left: 0; right: 0;
+    background:
+      radial-gradient(360px 260px at 88% 104%, rgba(96,150,255,.14), transparent 70%),
+      radial-gradient(320px 240px at 4% 104%, rgba(156,124,255,.12), transparent 70%),
+      var(--bg);
+  }
+  #settingsPanel .modal-mask { display: none; }
+  #settingsPanel .modal-card {
+    width: 100%; max-width: none; height: 100%; max-height: none;
+    border: none; border-radius: 0; box-shadow: none; background: transparent;
+    animation: settingsSlideIn .34s cubic-bezier(.22,1,.36,1);
+  }
+  #settingsPanel.closing .modal-card {
+    animation: none; transform: translateX(100%); opacity: .5;
+    transition: transform .23s cubic-bezier(.4,0,.7,1), opacity .23s ease;
+  }
+  /* 手机端设置作为底部导航独立页：不再有自己的「设置」标题行，顶部沿用全局顶栏（每日速记），
+     也不显示返回按钮，切换由底部导航完成 */
+  #settingsPanel .modal-head { display: none; }
+  #settingsPanel .modal-body {
+    padding: 12px 14px 0; flex: 1; min-height: 0; overflow-y: auto;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  }
+  #settingsPanel .set-section {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 14px 14px 2px; margin-bottom: 14px;
+    box-shadow: 0 2px 10px rgba(31,45,61,.045);
+  }
+  body.dark #settingsPanel .set-section { box-shadow: none; }
+  #settingsPanel .set-section h3 { font-size: 14px; margin-bottom: 10px; }
+  #settingsPanel .set-row { margin-bottom: 10px; }
+  #settingsPanel .set-tip { font-size: 12px; }
+  #settingsPanel .modal-foot {
+    padding: 12px 16px calc(94px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--border); background: transparent; flex: none;
+  }
+  #settingsPanel #saveSettings {
+    width: 100%; padding: 13px; border-radius: 14px; font-size: 15px; font-weight: 700;
+    box-shadow: 0 8px 20px rgba(63,110,168,.26);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  @keyframes settingsSlideIn {
+    from { transform: translateX(100%); opacity: .6; }
+    to { transform: none; opacity: 1; }
+  }
+  @keyframes glassFloat {
+    from { transform: translate3d(0, 0, 0) scale(1); }
+    to { transform: translate3d(18px, -16px, 0) scale(1.14); }
+  }
+}
+
+@media (max-width: 700px) and (prefers-reduced-motion: reduce) {
+  #settingsPanel .modal-card { animation: none !important; }
+  #main::before, #main::after { animation: none !important; }
+}
+
+/* 手机端输入框防缩放也会影响日期输入：兼容 Safari 的 date 输入高度 */
+@media (max-width: 700px) {
+  input[type=date].rule-row-input { min-height: 36px; }
+}
+
+/* 编号规则里的「起始」数字输入框跟随主题（深色下此前是浏览器默认白底） */
+.rule-row input[type=number] {
+  background: var(--card); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 6px; font-size: 12px;
+}
+@media (max-width: 700px) {
+  .rule-row input[type=number] { font-size: 16px; }
+}
+
+/* =====================================================================
+   手机端 Liquid Glass 深化：流动高光、虹彩玻璃边、镜片回弹、触觉反馈
+   ===================================================================== */
+@media (max-width: 700px) {
+  #main {
+    background:
+      radial-gradient(240px 170px at 50% 104%, rgba(96,190,255,.32), transparent 72%),
+      radial-gradient(260px 200px at 96% 102%, rgba(90,140,255,.42), transparent 72%),
+      radial-gradient(250px 200px at 2% 103%, rgba(178,120,255,.36), transparent 72%),
+      var(--bg);
+  }
+  body.dark #main {
+    background:
+      radial-gradient(240px 170px at 50% 104%, rgba(64,150,240,.30), transparent 72%),
+      radial-gradient(260px 200px at 96% 102%, rgba(70,118,238,.38), transparent 72%),
+      radial-gradient(250px 200px at 2% 103%, rgba(132,92,236,.34), transparent 72%),
+      var(--bg);
+  }
+
+  .mobile-nav {
+    height: 66px; padding: 6px; left: 12px; right: 12px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background:
+      radial-gradient(120% 170% at 50% -35%, rgba(255,255,255,.62), transparent 56%) padding-box,
+      linear-gradient(180deg, rgba(255,255,255,.44) 0%, rgba(236,246,255,.13) 46%, rgba(255,255,255,.30) 100%) padding-box,
+      linear-gradient(135deg, rgba(255,255,255,.98) 0%, rgba(146,198,255,.48) 22%, rgba(255,255,255,.68) 46%, rgba(202,166,255,.45) 72%, rgba(255,255,255,.95) 100%) border-box;
+    -webkit-backdrop-filter: blur(22px) saturate(235%) brightness(1.10) contrast(1.05);
+    backdrop-filter: blur(22px) saturate(235%) brightness(1.10) contrast(1.05);
+    box-shadow:
+      0 16px 38px -10px rgba(20,48,110,.38),
+      0 4px 12px rgba(20,48,110,.14),
+      inset 0 2px 1.5px rgba(255,255,255,1),
+      inset 0 -2px 3px rgba(255,255,255,.46),
+      inset 0 0 26px rgba(255,255,255,.12);
+  }
+  /* 顶部流动高光：玻璃表面像液体一样缓慢游走的光带 */
+  .mobile-nav::before {
+    left: 6px; right: 6px; top: 0; height: 58%;
+    border-radius: 999px;
+    background: linear-gradient(100deg, rgba(255,255,255,.08) 0%, rgba(255,255,255,.62) 24%, rgba(255,255,255,.12) 46%, rgba(255,255,255,.46) 70%, rgba(255,255,255,.08) 100%);
+    background-size: 220% 100%;
+    animation: glassSheen 6.5s ease-in-out infinite alternate;
+    opacity: .9;
+  }
+  .mobile-nav::after {
+    left: 20px; right: 20px; bottom: 0; height: 12px;
+    background: radial-gradient(55% 100% at 50% 100%, rgba(96,165,255,.68), rgba(180,130,255,.32) 46%, transparent 76%);
+    filter: blur(3px); opacity: .95;
+  }
+  body.dark .mobile-nav {
+    background:
+      radial-gradient(120% 170% at 50% -35%, rgba(255,255,255,.22), transparent 56%) padding-box,
+      linear-gradient(180deg, rgba(60,70,90,.62) 0%, rgba(26,31,42,.42) 48%, rgba(42,52,70,.54) 100%) padding-box,
+      linear-gradient(135deg, rgba(255,255,255,.42) 0%, rgba(110,160,255,.24) 30%, rgba(255,255,255,.16) 55%, rgba(170,130,255,.22) 78%, rgba(255,255,255,.34) 100%) border-box;
+    -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(.96) contrast(1.04);
+    backdrop-filter: blur(22px) saturate(190%) brightness(.96) contrast(1.04);
+  }
+  body.dark .mobile-nav::before {
+    background: linear-gradient(100deg, rgba(255,255,255,.03) 0%, rgba(255,255,255,.24) 26%, rgba(255,255,255,.04) 48%, rgba(255,255,255,.18) 72%, rgba(255,255,255,.03) 100%);
+    background-size: 220% 100%;
+  }
+  body.dark .mobile-nav::after {
+    background: radial-gradient(55% 100% at 50% 100%, rgba(78,140,255,.55), rgba(132,98,236,.28) 46%, transparent 76%);
+  }
+
+  /* 选中镜片：通透、带蓝紫折射下缘与彩色光晕 */
+  .mnav-indicator {
+    top: 5px; bottom: 5px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.86);
+    background:
+      radial-gradient(100% 130% at 50% -20%, rgba(255,255,255,.98) 0%, rgba(255,255,255,.56) 32%, rgba(212,234,255,.26) 62%, rgba(255,255,255,.50) 100%);
+    box-shadow:
+      0 8px 18px -4px rgba(25,70,150,.30),
+      0 2px 5px rgba(25,70,150,.14),
+      0 0 16px rgba(100,165,255,.30),
+      inset 0 2px 2px rgba(255,255,255,1),
+      inset 0 -5px 9px rgba(108,170,255,.44),
+      inset 0 0 0 1px rgba(255,255,255,.35);
+    transition: transform .5s cubic-bezier(.28,1.42,.46,1), width .38s cubic-bezier(.22,1,.36,1), box-shadow .3s ease;
+  }
+  body.dark .mnav-indicator {
+    border-color: rgba(255,255,255,.28);
+    background: radial-gradient(100% 130% at 50% -20%, rgba(255,255,255,.38) 0%, rgba(255,255,255,.15) 38%, rgba(110,150,235,.16) 68%, rgba(255,255,255,.12) 100%);
+    box-shadow:
+      0 6px 16px rgba(0,0,0,.40),
+      0 0 16px rgba(86,142,255,.22),
+      inset 0 2px 2px rgba(255,255,255,.42),
+      inset 0 -5px 9px rgba(78,122,228,.30);
+  }
+  .mnav-indicator.lens-pop { animation: lensPop .54s cubic-bezier(.3,1.3,.5,1); }
+  .mnav-item.active .mnav-ico { animation: icoPop .52s cubic-bezier(.34,1.56,.64,1); }
+  .mnav-item.active .mnav-label { animation: labelPop .46s ease; }
+
+  @keyframes glassSheen {
+    from { background-position: 0% 0; }
+    to { background-position: 100% 0; }
+  }
+  @keyframes lensPop {
+    0% { scale: 1 .80; filter: brightness(1.28); }
+    45% { scale: 1.07 1.12; filter: brightness(1.14); }
+    100% { scale: 1 1; filter: brightness(1); }
+  }
+  @keyframes icoPop {
+    0% { transform: translateY(0) scale(1); }
+    45% { transform: translateY(-3px) scale(1.22); }
+    100% { transform: translateY(-1px) scale(1.09); }
+  }
+  @keyframes labelPop {
+    0% { transform: scale(.94); opacity: .6; }
+    100% { transform: scale(1.04); opacity: 1; }
+  }
+}
+
+@media (max-width: 700px) and (prefers-reduced-motion: reduce) {
+  .mobile-nav::before { animation: none !important; }
+  .mnav-indicator.lens-pop,
+  .mnav-item.active .mnav-ico,
+  .mnav-item.active .mnav-label { animation: none !important; }
+}

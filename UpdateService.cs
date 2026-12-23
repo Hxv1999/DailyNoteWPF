@@ -28,8 +28,8 @@ namespace DailyNote
     {
         public const string DefaultApi = "https://api.github.com/repos/Hxv1999/DailyNoteWPF/releases";
         public const string DefaultPage = "https://github.com/Hxv1999/DailyNoteWPF/releases";
-        // 界面展示用版本号（四段 X.X.X.X：主.次.按天.当天发版序，与飞牛版统一）；比较版本仍用 AssemblyVersion。
-        public const string DisplayVersion = "1.0.8.8";
+        // 界面展示用版本号（X.Y.Z-R：主.次.按天-当天发版序，与飞牛版统一）；比较版本仍用 AssemblyVersion（数值四段 X.Y.Z.R）。
+        public const string DisplayVersion = "1.0.9-3";
 
         private static bool checking;
         private static readonly object Gate = new object();
@@ -118,9 +118,18 @@ namespace DailyNote
             if (string.IsNullOrWhiteSpace(tag)) return null;
             string s = tag.Trim().TrimStart('v', 'V');
             int dash = s.IndexOf('-');
-            if (dash >= 0) s = s.Substring(0, dash);
+            int rev = 0;
+            if (dash >= 0)
+            {
+                // 版本格式 X.Y.Z-R：把 - 后的当天序号映射为数值第四段，与 AssemblyVersion 对齐
+                string tail = s.Substring(dash + 1);
+                s = s.Substring(0, dash);
+                int.TryParse(tail, out rev);
+            }
             Version v;
-            return Version.TryParse(s, out v) ? Normalize(v) : null;
+            if (!Version.TryParse(s, out v)) return null;
+            return Normalize(new Version(Math.Max(0, v.Major), Math.Max(0, v.Minor),
+                Math.Max(0, v.Build), Math.Max(0, rev)));
         }
 
         private static string BuildSetupUrl(string tag)

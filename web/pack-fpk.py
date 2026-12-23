@@ -66,10 +66,9 @@ def main():
         info = tarfile.TarInfo("app.tgz")
         info.size = len(app_tgz)
         tar.addfile(info, io.BytesIO(app_tgz))
-        # cmd/ config/ wizard/ 目录及文件（wizard 提供安装/配置时的打开方式选择）
+        # cmd/ config/ 目录及文件
         add_dir(tar, os.path.join(FPK_DIR, "cmd"), "cmd")
         add_dir(tar, os.path.join(FPK_DIR, "config"), "config")
-        add_dir(tar, os.path.join(FPK_DIR, "wizard"), "wizard")
         # 图标 + manifest
         for name in ("ICON.PNG", "ICON_256.PNG", "manifest"):
             tar.add(os.path.join(FPK_DIR, name), arcname=name, recursive=False)

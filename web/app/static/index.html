@@ -4,6 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" id="metaThemeColor" content="#f9fbfd">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="每日速记">
+<meta name="format-detection" content="telephone=no">
 <title>每日速记</title>
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="stylesheet" href="style.css">
@@ -100,6 +104,7 @@
     <section id="editor-wrap">
       <div class="editor-head">
         <div class="editor-title">
+          <button id="backStickiesBtn" class="m-back-sticky" type="button">‹ 便签</button>
           <button id="openDatesBtn" class="m-list-btn" type="button" title="速记列表 / 日期筛选">☰ 列表</button>
           <div id="curDate" class="cur-date">—</div>
         </div>
@@ -275,13 +280,12 @@
       </div>
 
       <div class="set-section">
-        <h3>v1.0.8.8 本次更新（飞牛端）</h3>
+        <h3>v1.0.9-3 本次更新（飞牛端）</h3>
         <p class="set-tip changelog">
-  · 手机浏览器预览新增底部悬浮玻璃导航（速记 / 便签 / 设置），iPhone 液态玻璃质感，带滑动选中指示器<br>
-  · 窄屏下速记页新增「列表」入口查看历史日期、搜索与日历，选完自动返回速记<br>
-  · 适配手势条与刘海屏安全区，软键盘弹出时底部导航自动收起；深色模式使用独立玻璃材质<br>
-  · 同步全新应用图标：顶栏、标签页、应用中心与桌面入口统一<br>
-  · 设置弹窗与格式工具栏在手机端自适应，不再溢出
+  · 底部导航升级 Liquid Glass：虹彩玻璃边缘、流动高光、镜片胶囊选中指示器与轻触震动反馈<br>
+  · 手机端「设置」改为独立整页，顶部沿用「每日速记」顶栏，与速记 / 便签页保持一致<br>
+  · 修复打开便签后底部导航跳回「速记」的问题，编辑便签时保持「便签」高亮<br>
+  · 速记页新增「列表」入口，可查看历史日期、搜索与日历
 </p>
       </div>
     </div>

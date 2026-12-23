@@ -1,26 +1,14 @@
 #!/bin/bash
-# 根据向导里的 open_mode 重写桌面入口配置：
-#   iframe = 飞牛桌面内嵌窗口
-#   url    = 浏览器新窗口 / 新标签页
-# 选择结果持久化到 etc/open_mode，升级替换文件后也会重新应用。
+# 固定使用飞牛桌面内嵌窗口（iframe）打开，不再提供打开方式选择。
+# 安装 / 升级 / 设置回调都会执行，确保旧的 ui/config 或历史选择被覆盖为 iframe。
 set -u
 
 MODE_FILE="${TRIM_PKGETC:-/var/apps/dailynote/etc}/open_mode"
 UI_CONFIG="${TRIM_APPDEST:-/var/apps/dailynote/target}/ui/config"
 ERR_LOG="${TRIM_TEMP_LOGFILE:-/tmp/dailynote-config-error.log}"
 
-# 安装 / 配置向导传 open_mode；升级时没有该变量，从持久化文件读取
-mode="${open_mode:-${wizard_open_mode:-}}"
-if [ -z "$mode" ] && [ -f "$MODE_FILE" ]; then
-    mode="$(tr -d '[:space:]' < "$MODE_FILE")"
-fi
-case "$mode" in
-    iframe|url) ;;
-    *) mode="iframe" ;;
-esac
-
-mkdir -p "$(dirname "$MODE_FILE")" 2>/dev/null || true
-printf '%s\n' "$mode" > "$MODE_FILE" 2>/dev/null || true
+# 清理旧版本遗留的打开方式记录
+rm -f "$MODE_FILE" 2>/dev/null || true
 
 if [ ! -f "$UI_CONFIG" ]; then
     echo "桌面入口配置不存在：$UI_CONFIG" > "$ERR_LOG"
@@ -28,16 +16,16 @@ if [ ! -f "$UI_CONFIG" ]; then
 fi
 
 if command -v python3 >/dev/null 2>&1; then
-    python3 - "$UI_CONFIG" "$mode" <<'PY'
+    python3 - "$UI_CONFIG" <<'PY'
 import json, sys
-path, mode = sys.argv[1], sys.argv[2]
+path = sys.argv[1]
 try:
     with open(path, "r", encoding="utf-8") as f:
         cfg = json.load(f)
     entry = cfg.get(".url", {}).get("dailynote.Application")
     if entry is None:
         raise KeyError("dailynote.Application")
-    entry["type"] = mode
+    entry["type"] = "iframe"
     with open(path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
         f.write("\n")
@@ -48,6 +36,6 @@ PY
     exit $?
 fi
 
-# 兜底：没有 python3 时用 sed 仅替换入口 type 字段
-sed -i -E 's/("type"[[:space:]]*:[[:space:]]*")(iframe|url)(")/\1'"$mode"'\3/' "$UI_CONFIG"
+# 兜底：没有 python3 时用 sed 把入口 type 强制改为 iframe
+sed -i -E 's/("type"[[:space:]]*:[[:space:]]*")(iframe|url)(")/\1iframe\3/' "$UI_CONFIG"
 exit 0

@@ -54,6 +54,7 @@ namespace DailyNote
         private int filterMonth;
         private bool suppressSearch;
         private System.Windows.Forms.NotifyIcon trayIcon;
+        private TrayMenu trayMenu;
         private Hyperlink rightClickedLink;
 
         // 自定义撤销/重做：原生 Undo 栈会被自动编号/自动超链接的代码级改写破坏，
@@ -1066,6 +1067,7 @@ namespace DailyNote
             linkTimer?.Stop();
             syncTimer?.Stop();
             if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
+            if (trayMenu != null) { trayMenu.Dispose(); trayMenu = null; }
         }
 
         // ---------- 右下角托盘 ----------
@@ -1085,12 +1087,49 @@ namespace DailyNote
                 trayIcon.Visible = false;
                 trayIcon.DoubleClick += (s, e) => RestoreFromTray();
 
-                var menu = new System.Windows.Forms.ContextMenuStrip();
-                menu.Items.Add("显示主窗口", null, (s, e) => RestoreFromTray());
-                menu.Items.Add("退出", null, (s, e) => { trayIcon.Visible = false; Dispatcher.BeginInvoke(new Action(() => Close())); });
+                var menu = new TrayMenu();
+                menu.SetBrand(LoadTrayLogo(), "v" + UpdateService.DisplayVersion);
+                ApplyTrayMenuTheme(menu);
+                var showItem = menu.AddAction("显示主窗口", TrayActionIcon.Open, false);
+                showItem.Click += (s, e) => RestoreFromTray();
+                var exitItem = menu.AddAction("退出", TrayActionIcon.Exit, true);
+                exitItem.Click += (s, e) => { trayIcon.Visible = false; Dispatcher.BeginInvoke(new Action(() => Close())); };
+                menu.Opening += (s, e) => ApplyTrayMenuTheme(menu);
+                trayMenu = menu;
                 trayIcon.ContextMenuStrip = menu;
             }
             catch { trayIcon = null; }
+        }
+
+        // 托盘右键菜单主题：每次弹出前按当前浅色/深色与强调色刷新
+        private void ApplyTrayMenuTheme(TrayMenu menu)
+        {
+            System.Drawing.Color? accent = null;
+            var acc = Application.Current.Resources["Accent"] as SolidColorBrush;
+            if (acc != null)
+                accent = System.Drawing.Color.FromArgb(acc.Color.A, acc.Color.R, acc.Color.G, acc.Color.B);
+            menu.SetTheme(Theme.IsDark(cfg), accent);
+        }
+
+        private static System.Drawing.Image LoadTrayLogo()
+        {
+            try
+            {
+                var info = Application.GetResourceStream(new Uri("pack://application:,,,/app_logo.png"));
+                if (info != null)
+                {
+                    using (var s = info.Stream)
+                    using (var ms = new System.IO.MemoryStream())
+                    {
+                        s.CopyTo(ms);
+                        ms.Position = 0;
+                        using (var tmp = System.Drawing.Image.FromStream(ms))
+                            return new System.Drawing.Bitmap(tmp);
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
 
         private void HideToTray()
