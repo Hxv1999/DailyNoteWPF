@@ -14,6 +14,15 @@ android {
         versionName '1.0.8.7'
     }
 
+    signingConfigs {
+        debug {
+            storeFile file('dailynote.jks')
+            storePassword 'dailynote2026'
+            keyAlias 'dailynote'
+            keyPassword 'dailynote2026'
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
@@ -21,6 +30,7 @@ android {
         }
         debug {
             applicationIdSuffix ''
+            signingConfig signingConfigs.debug
         }
     }
 
