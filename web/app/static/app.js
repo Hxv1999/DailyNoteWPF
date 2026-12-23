@@ -24,6 +24,8 @@
     stickies: [],
     lastStickiesUpdated: '',
     calMonth: null,
+    // 手机端底部导航当前页：notes / dates / stickies
+    mtab: 'notes',
     // 自定义撤销栈：contenteditable 的原生 undo 会被 renumberEditor/自动链接的 DOM 改写破坏
     undoStack: [],
     undoPos: -1,
@@ -80,6 +82,9 @@
     var colors = PAPER_COLORS[pc] || PAPER_COLORS['经典'];
     $('editor').style.background = dark ? colors.dark : colors.light;
     $('themeBtn').textContent = dark ? '☀️' : '🌙';
+    // 手机浏览器顶栏颜色与页面背景融合
+    var meta = $('metaThemeColor');
+    if (meta) meta.setAttribute('content', dark ? '#1a1f26' : '#f9fbfd');
     // 设置面板分段按钮
     var mode = state.settings ? state.settings.theme : 'light';
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
@@ -112,7 +117,7 @@
       item.appendChild(label); item.appendChild(prev);
       item.addEventListener('click', function () {
         switchDate(key);
-        if (isNarrow()) setSidebarCollapsed(true);  // 竖屏选完日期自动收起
+        if (isNarrow()) setMobileTab('notes');  // 竖屏选完日期自动收起
       });
       item.addEventListener('contextmenu', function (e) {
         e.preventDefault();
@@ -210,7 +215,7 @@
       Array.prototype.forEach.call(box.querySelectorAll('.search-hit'), function (el) {
         el.addEventListener('click', function () {
           switchDate(el.getAttribute('data-date'));
-          if (isNarrow()) setSidebarCollapsed(true);
+          if (isNarrow()) setMobileTab('notes');
         });
       });
     }).catch(function () { });
@@ -260,7 +265,7 @@
     state.lastUpdated = st.updated || '';
     resetUndoStack(); updateCounts(); setSaveState('已保存');
     renderStickyList(); renderDates();
-    if (isNarrow()) setSidebarCollapsed(true);
+    if (isNarrow()) setMobileTab('notes');
   }
 
   function newSticky() {
@@ -336,7 +341,7 @@
       el.addEventListener('click', function () {
         switchDate(el.getAttribute('data-date'));
         $('calPanel').classList.remove('open');
-        if (isNarrow()) setSidebarCollapsed(true);
+        if (isNarrow()) setMobileTab('notes');
       });
     });
   }
@@ -367,7 +372,7 @@
         renderDates();
       });
     }).then(function () {
-      if (isNarrow()) setSidebarCollapsed(true);
+      if (isNarrow()) setMobileTab('notes');
     });
   }
 
@@ -1265,7 +1270,10 @@
     applyTheme();
     $('settingsPanel').style.display = 'flex';
   }
-  function closeSettings() { $('settingsPanel').style.display = 'none'; }
+  function closeSettings() {
+    $('settingsPanel').style.display = 'none';
+    if (mnavSettingsOpen) syncNavAfterSettingsClosed();
+  }
   function applyDataDir(showToast) {
     var p = $('dataDirInput').value.trim();
     return post('/api/data-dir', { path: p }).then(function (r) {
@@ -1357,10 +1365,89 @@
     });
     if (mask) mask.addEventListener('click', function () { setSidebarCollapsed(true); });
     // 窗口尺寸变化：宽窄切换时同步默认状态
-    var onResize = function () { setSidebarCollapsed(isNarrow()); };
+    var onResize = function () {
+      setSidebarCollapsed(isNarrow());
+      if (isNarrow()) {
+        if (!document.body.getAttribute('data-mtab')) document.body.setAttribute('data-mtab', state.mtab || 'notes');
+        setTimeout(function () { positionNavIndicator(); }, 80);
+      } else {
+        document.body.removeAttribute('data-mtab');
+      }
+    };
     if (narrowQuery && narrowQuery.addEventListener) narrowQuery.addEventListener('change', onResize);
     else if (narrowQuery && narrowQuery.addListener) narrowQuery.addListener(onResize);
     else window.addEventListener('resize', onResize);
+  }
+
+  // ---------- 手机端底部悬浮玻璃导航 ----------
+  var mnavSettingsOpen = false;
+  function positionNavIndicator(activeKey) {
+    var nav = $('mobileNav');
+    var ind = $('mnavIndicator');
+    if (!nav || !ind) return;
+    var key = activeKey || (mnavSettingsOpen ? 'settings' : (state.mtab || 'notes'));
+    var item = nav.querySelector('.mnav-item[data-mtab="' + key + '"]');
+    if (!item || !item.offsetWidth) return;
+    nav.querySelectorAll('.mnav-item').forEach(function (b) {
+      b.classList.toggle('active', b === item);
+    });
+    ind.style.width = item.offsetWidth + 'px';
+    ind.style.transform = 'translateX(' + item.offsetLeft + 'px)';
+  }
+  function setMobileTab(tab) {
+    if (tab !== 'notes' && tab !== 'stickies') tab = 'notes';
+    mnavSettingsOpen = false;
+    state.mtab = tab;
+    document.body.setAttribute('data-mtab', tab);
+    if (tab !== 'notes') hideContextMenu();
+    if (tab === 'stickies') renderStickyList();
+    positionNavIndicator(tab);
+  }
+  // 速记列表（日期筛选 / 搜索）不是独立分类，从速记页进入、选完自动回到速记页
+  function openDatesSheet() {
+    hideContextMenu();
+    document.body.setAttribute('data-mtab', 'dates');
+    renderDates();
+    positionNavIndicator(state.mtab || 'notes');
+  }
+  function openSettingsFromNav() {
+    mnavSettingsOpen = true;
+    positionNavIndicator('settings');
+    openSettings();
+  }
+  function syncNavAfterSettingsClosed() {
+    mnavSettingsOpen = false;
+    positionNavIndicator();
+  }
+  function initMobileNav() {
+    var nav = $('mobileNav');
+    if (!nav) return;
+    document.body.setAttribute('data-mtab', state.mtab || 'notes');
+    nav.querySelectorAll('.mnav-item').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var tab = btn.getAttribute('data-mtab');
+        if (tab === 'settings') { openSettingsFromNav(); return; }
+        setMobileTab(tab);
+      });
+    });
+    var openDates = $('openDatesBtn');
+    if (openDates) openDates.addEventListener('click', openDatesSheet);
+    var backDates = $('datesBackBtn');
+    if (backDates) backDates.addEventListener('click', function () { setMobileTab('notes'); });
+    positionNavIndicator(state.mtab || 'notes');
+    // 软键盘弹出时隐藏底部导航，避免悬在键盘上方
+    if (window.visualViewport) {
+      var onVv = function () {
+        var kb = window.innerHeight - window.visualViewport.height > 140;
+        document.body.classList.toggle('kb-open', isNarrow() && kb);
+        if (!kb && isNarrow()) positionNavIndicator();
+      };
+      window.visualViewport.addEventListener('resize', onVv);
+      window.addEventListener('orientationchange', function () {
+        setTimeout(function () { positionNavIndicator(); }, 280);
+      });
+    }
+    window.addEventListener('resize', function () { if (isNarrow()) positionNavIndicator(); });
   }
 
   // ---------- 速记笔记 / 便签分组折叠（带动画） ----------
@@ -1389,6 +1476,7 @@
 
     initFormatBar();
     initSidebar();
+    initMobileNav();
     initFolds();
 
     // 输入法合成
@@ -1553,6 +1641,7 @@
     window.__dn = { state: state, AN: AN, saveNow: saveNow, switchDate: switchDate, doSearch: doSearch,
                     newNote: newNote, loadDates: loadDates, openSticky: openSticky,
                     toggleCalendar: toggleCalendar, setSectionCollapsed: setSectionCollapsed,
+                    setMobileTab: setMobileTab, openDatesSheet: openDatesSheet, positionNavIndicator: positionNavIndicator,
                     deleteNoteItem: deleteNoteItem, openMoveTime: openMoveTime, doMoveTime: doMoveTime };
   }
 

@@ -391,3 +391,270 @@ select {
 .sticky-item:hover .st-ops,
 .sticky-item.active .st-ops { opacity: 1; }
 .sticky-item .st-ops span { padding: 0 3px; cursor: pointer; }
+
+/* =====================================================================
+   手机端底部悬浮玻璃导航（iPhone 液态玻璃质感，参考飞牛音乐）
+   仅窄屏生效；宽屏/桌面端完全隐藏，保持原有侧栏布局
+   ===================================================================== */
+.mobile-nav { display: none; }
+
+@media (max-width: 700px) {
+  #app { height: 100dvh; }
+
+  /* 手机端不再使用侧栏抽屉把手与遮罩，统一改为底部导航切换 */
+  #sidebarHandle, .sidebar-mask { display: none !important; }
+
+  #editor-wrap, #sidebar {
+    position: absolute; inset: 0; z-index: 10;
+    transition: opacity .26s ease, transform .32s cubic-bezier(.22,1,.36,1);
+  }
+  #editor-wrap {
+    padding: 10px 12px 0;
+    opacity: 1; transform: none; pointer-events: auto;
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+  body[data-mtab="dates"] #editor-wrap,
+  body[data-mtab="stickies"] #editor-wrap {
+    opacity: 0; transform: translateX(14%); pointer-events: none;
+  }
+  body[data-mtab="notes"] #sidebar {
+    opacity: 0; transform: translateX(-14%); pointer-events: none;
+  }
+
+  /* 侧栏在手机端变成整页列表，自身滚动；覆盖原抽屉/折叠样式 */
+  #sidebar, #sidebar.collapsed {
+    display: flex; position: absolute; inset: 0; z-index: 20;
+    width: auto; max-width: none; height: auto;
+    border-right: none; box-shadow: none; background: var(--bg);
+    overflow-y: auto; overflow-x: hidden;
+    opacity: 1; transform: none; pointer-events: auto;
+    padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+    transition: opacity .26s ease, transform .32s cubic-bezier(.22,1,.36,1);
+  }
+  body[data-mtab="dates"] #sidebar,
+  body[data-mtab="stickies"] #sidebar {
+    opacity: 1; transform: none; pointer-events: auto;
+  }
+  body[data-mtab="notes"] #sidebar {
+    opacity: 0; transform: translateX(-14%); pointer-events: none;
+  }
+
+  /* 顶部栏：手机端精简，设置入口交给底部导航 */
+  #topbar { padding: 0 14px; height: 50px; background: var(--bg); border-bottom-color: transparent; }
+  #settingsBtn { display: none; }
+  .brand .logo { width: 22px; height: 22px; }
+  .title { font-size: 16px; }
+
+  /* 速记页：工具栏单行横向滚动，不换行堆高 */
+  .editor-head { margin-bottom: 8px; }
+  .cur-date { font-size: 14px; }
+  .fmt-bar {
+    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
+    padding: 5px 6px; margin-bottom: 8px;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  }
+  .fmt-bar::-webkit-scrollbar { display: none; }
+  .fmt-bar > * { flex: none; }
+  #editor { border-radius: 16px; padding: 16px; font-size: 15px; }
+  .editor-foot { padding: 8px 4px 10px; }
+
+  /* 笔记页：搜索 / 日历 / 日期列表统一整页滚动 */
+  .side-search { padding: 12px 14px 6px; }
+  .side-search input { padding: 10px 40px 10px 12px; font-size: 14px; border-radius: 12px; }
+  .search-cal { right: 22px; font-size: 15px; }
+  .cal-panel { margin: 0 14px 10px; border-radius: 12px; }
+  .cal-filter select { padding: 7px 4px; font-size: 12px; border-radius: 9px; }
+  .side-head { padding: 14px 16px 8px; font-size: 12.5px; }
+  .date-item { padding: 12px 14px; border-radius: 12px; font-size: 14px; margin-bottom: 4px; }
+  body[data-mtab="dates"] #dateWrap { display: block; max-height: none; flex: none; }
+  body[data-mtab="dates"] #dateList { overflow: visible; padding: 0 12px 8px; }
+  body[data-mtab="dates"] .sticky-head,
+  body[data-mtab="dates"] #stickyWrap { display: none; }
+
+  /* 便签页：只保留便签列表 */
+  body[data-mtab="stickies"] .side-search,
+  body[data-mtab="stickies"] #searchResults,
+  body[data-mtab="stickies"] #calPanel,
+  body[data-mtab="stickies"] .side-head:not(.sticky-head),
+  body[data-mtab="stickies"] #dateWrap,
+  body[data-mtab="stickies"] .side-foot { display: none; }
+  body[data-mtab="stickies"] .sticky-head { margin-top: 0; border-top: none; padding: 16px 16px 10px; }
+  body[data-mtab="stickies"] #stickyWrap { display: block; max-height: none; flex: none; }
+  body[data-mtab="stickies"] #stickyList { max-height: none; overflow: visible; padding: 0 12px 8px; }
+  body[data-mtab="stickies"] .sticky-item {
+    padding: 14px 16px; border-radius: 14px; font-size: 14.5px;
+    background: var(--card); border: 1px solid var(--border);
+    box-shadow: 0 2px 10px rgba(31,45,61,.05); margin-bottom: 8px;
+  }
+  body.dark[data-mtab="stickies"] .sticky-item { box-shadow: 0 2px 10px rgba(0,0,0,.22); }
+  body[data-mtab="stickies"] .sticky-item .st-ops { opacity: 1; font-size: 14px; }
+  body[data-mtab="stickies"] .sticky-head .mini-btn { padding: 6px 12px; border-radius: 10px; font-size: 13px; }
+
+  /* 底部悬浮玻璃导航：iPhone 液态玻璃 */
+  .mobile-nav {
+    display: flex; align-items: center;
+    position: fixed; left: 16px; right: 16px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    height: 62px; z-index: 150; padding: 6px;
+    border-radius: 31px;
+    background: linear-gradient(180deg, rgba(255,255,255,.66) 0%, rgba(255,255,255,.40) 55%, rgba(255,255,255,.52) 100%);
+    -webkit-backdrop-filter: blur(24px) saturate(190%);
+    backdrop-filter: blur(24px) saturate(190%);
+    border: 1px solid rgba(255,255,255,.62);
+    box-shadow:
+      0 12px 34px rgba(15,30,60,.20),
+      0 2px 8px rgba(15,30,60,.08),
+      inset 0 1px 0 rgba(255,255,255,.92),
+      inset 0 -1px 0 rgba(255,255,255,.30);
+    -webkit-tap-highlight-color: transparent;
+    transition: transform .28s cubic-bezier(.22,1,.36,1), opacity .2s ease;
+  }
+  /* 顶部一道折射高光，模拟玻璃边缘 */
+  .mobile-nav::before {
+    content: ""; position: absolute; left: 14px; right: 14px; top: 0; height: 45%;
+    border-radius: 31px 31px 60% 60% / 31px 31px 100% 100%;
+    background: linear-gradient(180deg, rgba(255,255,255,.55), rgba(255,255,255,0));
+    pointer-events: none;
+  }
+  body.dark .mobile-nav {
+    background: linear-gradient(180deg, rgba(44,50,62,.72) 0%, rgba(30,35,44,.48) 55%, rgba(38,44,55,.60) 100%);
+    border-color: rgba(255,255,255,.14);
+    box-shadow:
+      0 12px 34px rgba(0,0,0,.48),
+      0 2px 8px rgba(0,0,0,.28),
+      inset 0 1px 0 rgba(255,255,255,.18),
+      inset 0 -1px 0 rgba(255,255,255,.06);
+  }
+  body.dark .mobile-nav::before { background: linear-gradient(180deg, rgba(255,255,255,.12), rgba(255,255,255,0)); }
+
+  .mnav-indicator {
+    position: absolute; top: 6px; bottom: 6px; left: 0; width: 0;
+    border-radius: 25px; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.95), rgba(255,255,255,.74));
+    box-shadow:
+      0 3px 10px rgba(15,30,60,.14),
+      0 1px 2px rgba(15,30,60,.10),
+      inset 0 1px 0 rgba(255,255,255,1);
+    transition: transform .38s cubic-bezier(.34,1.35,.64,1), width .32s cubic-bezier(.22,1,.36,1);
+  }
+  body.dark .mnav-indicator {
+    background: linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,.10));
+    box-shadow: 0 3px 10px rgba(0,0,0,.30), inset 0 1px 0 rgba(255,255,255,.22);
+  }
+  .mnav-item {
+    position: relative; z-index: 1; flex: 1; min-width: 0; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    border: none; background: transparent; padding: 0; margin: 0;
+    color: var(--bar-hint); cursor: pointer; border-radius: 25px;
+    font-family: inherit; -webkit-tap-highlight-color: transparent;
+    transition: color .2s ease, transform .18s ease;
+  }
+  .mnav-item:active { transform: scale(.93); }
+  .mnav-ico { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; }
+  .mnav-ico svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .mnav-label { font-size: 10.5px; font-weight: 600; letter-spacing: .3px; line-height: 1.1; }
+  .mnav-item.active { color: var(--accent-text); }
+  body.dark .mnav-item.active { color: #cfe2ff; }
+  body.dark .mobile-nav .mnav-item { color: #aab6c6; }
+  body.dark .mobile-nav .mnav-item.active { color: #eaf2ff; }
+
+  /* 输入法弹出时隐藏底部导航，避免顶到键盘上方 */
+  body.kb-open .mobile-nav { transform: translateY(130%); opacity: 0; pointer-events: none; }
+  body.kb-open #editor-wrap { padding-bottom: 12px; }
+
+  /* 不支持 backdrop-filter 的旧内核：退化为半透明纯色底 */
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .mobile-nav { background: rgba(255,255,255,.92); }
+    body.dark .mobile-nav { background: rgba(34,39,48,.94); }
+  }
+}
+
+@media (max-width: 700px) and (prefers-reduced-motion: reduce) {
+  #editor-wrap, #sidebar, .mnav-indicator, .mobile-nav, .mnav-item { transition: none !important; }
+}
+
+/* ===== 手机端细节修正：氛围微光、更通透的玻璃、设置面板适配 ===== */
+@media (max-width: 700px) {
+  /* 页面底部柔和氛围光：玻璃导航才有可折射的微光 */
+  #main {
+    background:
+      radial-gradient(380px 240px at 92% 102%, rgba(88,146,255,.20), transparent 72%),
+      radial-gradient(340px 230px at 6% 104%, rgba(146,116,255,.16), transparent 72%),
+      var(--bg);
+  }
+  body.dark #main {
+    background:
+      radial-gradient(380px 240px at 92% 102%, rgba(76,128,230,.20), transparent 72%),
+      radial-gradient(340px 230px at 6% 104%, rgba(124,96,226,.15), transparent 72%),
+      var(--bg);
+  }
+  #sidebar, #sidebar.collapsed, #editor-wrap { background: transparent; }
+
+  /* 浅色玻璃：更薄更透，带一点冷色高光 */
+  .mobile-nav {
+    background: linear-gradient(180deg, rgba(255,255,255,.50) 0%, rgba(244,249,255,.26) 52%, rgba(255,255,255,.40) 100%);
+    border-color: rgba(255,255,255,.72);
+    box-shadow:
+      0 12px 34px rgba(15,30,60,.20),
+      0 2px 8px rgba(15,30,60,.08),
+      inset 0 1px 0 rgba(255,255,255,.95),
+      inset 0 -1px 0 rgba(255,255,255,.35),
+      inset 0 0 18px rgba(255,255,255,.22);
+  }
+  .mnav-indicator {
+    background: linear-gradient(180deg, rgba(255,255,255,.98) 0%, rgba(236,244,255,.86) 100%);
+    box-shadow:
+      0 4px 12px rgba(15,30,60,.16),
+      0 1px 2px rgba(15,30,60,.10),
+      inset 0 1px 0 rgba(255,255,255,1);
+  }
+
+  /* 统一手机端圆角：工具栏、纸面、列表项 */
+  .fmt-bar { border-radius: 14px; }
+  #fontFamily { max-width: 96px; }
+  #fontSize { width: 54px; }
+  .date-item { border-radius: 13px; }
+  .side-search input { border-radius: 13px; }
+
+  /* 设置弹窗在手机端不溢出：规则行换行排布 */
+  .modal-card { width: calc(100vw - 24px); max-width: calc(100vw - 24px); max-height: 90vh; border-radius: 20px; }
+  .modal-card.small { width: calc(100vw - 48px); max-width: calc(100vw - 48px); }
+  .modal-head { padding: 14px 16px; }
+  .modal-body { padding: 14px 16px; }
+  .modal-foot { padding: 12px 16px; }
+  .rule-row { flex-wrap: wrap; gap: 6px; padding: 9px 10px; }
+  .rule-row .rname, .rule-row .rtpl { width: calc(50% - 4px); }
+  .rule-row .rstart { width: 56px; }
+  .rule-row .rule-del { margin-left: auto; }
+  .set-row { flex-wrap: wrap; gap: 6px; }
+  .seg button { padding: 6px 11px; }
+  .set-tip { line-height: 1.8; }
+}
+
+/* ===== 手机端：速记列表入口与返回 ===== */
+.m-back, .m-list-btn { display: none; }
+.editor-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+@media (max-width: 700px) {
+  .m-list-btn {
+    display: inline-flex; align-items: center; gap: 4px; flex: none;
+    border: 1px solid var(--border); background: var(--card); color: var(--accent-text);
+    border-radius: 11px; padding: 5px 10px; font-size: 12px; font-weight: 600;
+    font-family: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  .m-list-btn:active { transform: scale(.95); }
+  .m-back {
+    display: flex; align-items: center; gap: 4px; align-self: flex-start;
+    margin: 10px 12px 0; padding: 6px 6px; border: none; background: transparent;
+    color: var(--accent-text); font-size: 13px; font-weight: 600; font-family: inherit;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+  }
+  body[data-mtab="notes"] #datesBackBtn,
+  body[data-mtab="stickies"] #datesBackBtn { display: none; }
+  .cur-date { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* 手机端：切页位移动画不能把页面撑宽，否则固定定位的底部导航会被挤出屏幕 */
+@media (max-width: 700px) {
+  #main { overflow: hidden; }
+  html, body { overflow-x: hidden; }
+}
