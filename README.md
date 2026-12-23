@@ -43,7 +43,7 @@
 
 ## 下载与安装
 
-从 [Releases](https://github.com/Hxv1999/DailyNoteWPF/releases) 下载最新安装包 `每日速记_<版本>_安装包.exe`，双击安装即可。
+从 [Releases](https://github.com/Hxv1999/DailyNoteWPF/releases) 下载最新安装包 `DailyNoteWPF-Windows-<版本>-Setup.exe`（本地打包文件名 `每日速记_<版本>_安装包.exe`，内容相同），双击安装即可。
 
 - 安装包**内置 .NET 运行时**，无需单独安装 .NET。
 - 默认安装到 `%LOCALAPPDATA%\每日速记`，保证笔记与配置可写；安装过程可选创建桌面和开始菜单快捷方式。
@@ -51,7 +51,7 @@
 
 ### 飞牛 NAS 版（原生应用 .fpk，推荐）
 
-Release 中的 `每日速记_飞牛版_v<版本>.fpk` 是飞牛原生应用包，装完在飞牛桌面有图标，点击直接以内嵌窗口打开，不依赖 Docker、不拉镜像（使用系统自带 Python3 运行）。安装包已使用飞牛开发者证书签名，包内 `META-INF/` 含证书、校验清单与签名，可直接在应用中心覆盖升级。
+Release 中的 `DailyNoteWPF-fnos-<版本>.fpk`（本地打包文件名 `每日速记_飞牛版_v<版本>.fpk` 或 `dailynote_<版本>.fpk`，内容相同）是飞牛原生应用包，装完在飞牛桌面有图标，点击直接以内嵌窗口打开，不依赖 Docker、不拉镜像（使用系统自带 Python3 运行）。安装包已使用飞牛开发者证书签名，包内 `META-INF/` 含证书、校验清单与签名，可直接在应用中心覆盖升级。
 
 1. 下载 `.fpk` 安装包。
 2. 飞牛后台 → 应用中心 → 设置 → 手动安装应用，选择 `.fpk`（或在官方商店搜索「每日速记」安装）。
