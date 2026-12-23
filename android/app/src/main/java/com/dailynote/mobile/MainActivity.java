@@ -112,6 +112,11 @@ public class MainActivity extends Activity {
         try { S.put(key, value); } catch (Exception ignored) {}
     }
 
+    private boolean isNightNow() {
+        return (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+    }
+
     @SuppressLint("UseCompatLoadingForDrawables")
     private Drawable icon(int res, int color) {
         Drawable d = getResources().getDrawable(res, null).mutate();
@@ -183,6 +188,10 @@ public class MainActivity extends Activity {
                         .put("alpha", 62).put("radius", 22).put("gloss", 70).put("ambient", true).put("nasUrl", "");
             } catch (Exception ignored) {}
         }
+        // 启动第一时间规范化桌面入口，避免覆盖安装后出现双图标
+        String initIcon = S.optString("icon", "light");
+        lastNativeIcon = "auto".equals(initIcon) ? "auto" : initIcon;
+        setNativeIcon("auto".equals(initIcon) ? (isNightNow() ? "dark" : "light") : initIcon);
 
         Window w = getWindow();
         WindowCompat.setDecorFitsSystemWindows(w, false);
@@ -236,9 +245,7 @@ public class MainActivity extends Activity {
     /* ---------- 设置应用 ---------- */
     private void applySettings() {
         String theme = S.optString("theme", "auto");
-        dark = "dark".equals(theme) || ("auto".equals(theme) &&
-                (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                        == android.content.res.Configuration.UI_MODE_NIGHT_YES);
+        dark = "dark".equals(theme) || ("auto".equals(theme) && isNightNow());
         String ak = S.optString("accent", "azure");
         accent = ACCENTS[0];
         for (int i = 0; i < ACCENT_KEYS.length; i++) if (ACCENT_KEYS[i].equals(ak)) accent = ACCENTS[i];
@@ -292,14 +299,23 @@ public class MainActivity extends Activity {
     }
 
     private void setNativeIcon(String which) {
-        PackageManager pm = getPackageManager();
-        ComponentName light = new ComponentName(this, "com.dailynote.mobile.AliasLight");
-        ComponentName darkC = new ComponentName(this, "com.dailynote.mobile.AliasDark");
-        boolean wantDark = "dark".equals(which);
         try {
-            pm.setComponentEnabledSetting(wantDark ? darkC : light, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
-            pm.setComponentEnabledSetting(wantDark ? light : darkC, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
-        } catch (Exception ignored) {}
+            PackageManager pm = getPackageManager();
+            ComponentName light = new ComponentName(this, "com.dailynote.mobile.AliasLight");
+            ComponentName darkC = new ComponentName(this, "com.dailynote.mobile.AliasDark");
+            boolean wantDark = "dark".equals(which);
+            ComponentName target = wantDark ? darkC : light;
+            ComponentName other = wantDark ? light : darkC;
+            // 绝不禁用当前正在启动的入口：否则小米会直接把刚启动的 Activity 杀掉（表现为闪退）
+            String started = "";
+            Intent it = getIntent();
+            if (it != null && it.getComponent() != null) started = it.getComponent().getShortClassName();
+            boolean otherIsCurrent = started.endsWith(other.getShortClassName());
+            if (!otherIsCurrent) {
+                pm.setComponentEnabledSetting(other, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+            }
+            pm.setComponentEnabledSetting(target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+        } catch (Throwable ignored) {}
     }
 
     /* ---------- 每日速记页 ---------- */

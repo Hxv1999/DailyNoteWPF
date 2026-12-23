@@ -6,7 +6,9 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -14,7 +16,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -139,7 +140,15 @@ final class Store {
 
     JSONObject loadSettings() {
         try {
-            if (settingsFile.isFile()) return new JSONObject(new String(Files.readAllBytes(settingsFile.toPath()), StandardCharsets.UTF_8));
+            if (settingsFile.isFile()) {
+                try (InputStream is = new FileInputStream(settingsFile)) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
+                    return new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+                }
+            }
         } catch (Exception ignored) {}
         return new JSONObject();
     }

@@ -40,7 +40,9 @@ final class GlassView extends FrameLayout {
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
             public void getOutline(View v, Outline o) {
-                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radiusPx);
+                int w = v.getWidth(), h = v.getHeight();
+                if (w <= 0 || h <= 0) return;
+                o.setRoundRect(0, 0, w, h, Math.min(radiusPx, Math.min(w, h) / 2f));
             }
         });
         setClipToOutline(true);
