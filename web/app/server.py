@@ -6,24 +6,36 @@
 .hx = 魔数头 + XOR 混淆的 Base64 JSON，Windows 桌面端与飞牛端共用同一密钥和文件。
 图片以 base64 内嵌在笔记里，避免额外文件管理。
 
+鉴权：
+  - 飞牛统一网关模式（设置 NOTE_SOCKET）：只监听 Unix Socket，校验网关转发的
+    X-Trim-Userid / X-Trim-Username，不暴露 TCP 端口；
+  - 独立端口模式（Docker / 本地）：所有笔记与配置接口需访问密钥登录后的 HttpOnly Cookie，
+    首次启动自动生成密钥到数据目录 access_token.txt（可用 NOTE_ACCESS_TOKEN 覆盖）。
+
 API:
   GET  /api/dates          列出所有有内容的日期
   GET  /api/note?date=...  读取某天笔记 {html, text, updated}
   POST /api/note           保存 {date, html, text}
   POST /api/settings       保存设置 JSON
   GET  /api/settings       读取设置
-  GET  /api/health         健康检查
+  GET  /api/health         健康检查（仅返回 ok 与版本号，不含用户数据）
   GET  /api/data-dir       查询当前笔记数据目录与可选目录
   POST /api/data-dir       切换笔记数据目录 {path}
   GET  /api/sync/notes     批量导出全部笔记（供桌面端下载）
   POST /api/sync/notes     批量导入笔记（供桌面端上传，按 updated 合并）
+  POST /api/login          访问密钥登录（独立端口模式）
+  POST /api/logout         退出登录
 """
 import os
 import json
 import re
 import html
 import base64
+import hmac
+import secrets
+import socket
 import threading
+import time
 from datetime import datetime
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -46,6 +58,31 @@ NOTE_KEY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:-(\d+))?$")
 NOTE_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}(?:-\d+)?)\.(hx|json|txt)$")
 _lock = threading.Lock()
 
+# ===== 鉴权：网关模式复用 fnOS 登录态；独立端口模式使用访问密钥 + HttpOnly Cookie =====
+GATEWAY_SOCKET = os.environ.get("NOTE_SOCKET", "").strip()
+GATEWAY_MODE = bool(GATEWAY_SOCKET)
+GATEWAY_PREFIX = os.environ.get("NOTE_GATEWAY_PREFIX", "/app/dailynote").rstrip("/")
+GATEWAY_USER_RE = re.compile(r"^[\w.\-@]{1,64}$")
+SESSION_COOKIE = "dn_session"
+SESSION_TTL = 30 * 24 * 3600
+SESSIONS = {}
+ACCESS_TOKEN = ""
+if not GATEWAY_MODE:
+    ACCESS_TOKEN = os.environ.get("NOTE_ACCESS_TOKEN", "").strip()
+    if not ACCESS_TOKEN:
+        token_file = os.path.join(ROOT_DIR, "access_token.txt")
+        try:
+            if os.path.isfile(token_file):
+                ACCESS_TOKEN = open(token_file, encoding="utf-8").read().strip()
+            if not ACCESS_TOKEN:
+                ACCESS_TOKEN = secrets.token_hex(24)
+                with open(token_file, "w", encoding="utf-8") as f:
+                    f.write(ACCESS_TOKEN + "\n")
+                os.chmod(token_file, 0o600)
+            print("每日速记访问密钥已保存至: %s" % token_file, flush=True)
+        except OSError as ex:
+            print("警告：无法写入访问密钥文件：%s；请设置 NOTE_ACCESS_TOKEN 环境变量" % ex, flush=True)
+
 DEFAULT_SETTINGS = {
     "theme": "light",           # light / dark / system
     "icon_style": "auto",       # auto（跟随主题） / light / dark
@@ -62,6 +99,39 @@ DEFAULT_SETTINGS = {
         {"name": "多级数字", "template": "{n}.{n}", "start": 1, "enabled": True},
     ],
 }
+
+
+LOGIN_HTML = """<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>每日速记 · 访问验证</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+font-family:"Microsoft YaHei UI",system-ui,sans-serif;background:#f4f7fb;color:#1f2d3d}
+.card{width:min(92vw,360px);background:#fff;border-radius:18px;padding:28px 26px;box-shadow:0 12px 36px rgba(31,45,61,.10)}
+h1{margin:0 0 6px;font-size:19px}p{margin:0 0 18px;font-size:13px;color:#64748b;line-height:1.6}
+input{width:100%;padding:11px 13px;border:1px solid #d8e1ec;border-radius:10px;font-size:14px;outline:none}
+input:focus{border-color:#5b8cd1}button{width:100%;margin-top:14px;padding:11px;border:0;border-radius:10px;
+background:#4b7ec4;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+#err{margin-top:10px;font-size:12px;color:#d64545;min-height:16px}
+</style></head><body><div class="card">
+<h1>每日速记 · 访问验证</h1>
+<p>该服务已启用访问鉴权。请输入访问密钥（位于数据目录的 <code>access_token.txt</code>，或由部署时设置的 <code>NOTE_ACCESS_TOKEN</code> 指定）。</p>
+<input id="tok" type="password" placeholder="访问密钥" autocomplete="current-password">
+<button id="btn" type="button">进入</button><div id="err"></div>
+</div><script>
+function login(){
+  var t=document.getElementById('tok').value.trim(),e=document.getElementById('err');
+  if(!t){e.textContent='请输入访问密钥';return}
+  e.textContent='';
+  fetch('api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:t})})
+    .then(function(r){return r.json().then(function(d){return {ok:r.ok,d:d}})})
+    .then(function(x){if(x.ok&&x.d.ok){location.reload()}else{e.textContent='访问密钥不正确'}})
+    .catch(function(){e.textContent='请求失败，请稍后重试'});
+}
+document.getElementById('btn').onclick=login;
+document.getElementById('tok').onkeydown=function(ev){if(ev.key==='Enter')login()};
+</script></body></html>"""
 
 
 def data_dir():
@@ -519,7 +589,7 @@ class Handler(BaseHTTPRequestHandler):
         if args and str(args[1]).startswith(("4", "5")):
             super().log_message(fmt, *args)
 
-    def _send(self, code, body, content_type="application/json; charset=utf-8"):
+    def _send(self, code, body, content_type="application/json; charset=utf-8", extra_headers=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode("utf-8")
         elif isinstance(body, str):
@@ -528,6 +598,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -538,12 +610,63 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return {}
 
-    def do_GET(self):
+    # ---------- 鉴权与路由 ----------
+    def _route(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        # 统一网关转发可能保留 /app/dailynote 前缀，也可能已剥离，两种都兼容
+        if GATEWAY_PREFIX and (path == GATEWAY_PREFIX or path.startswith(GATEWAY_PREFIX + "/")):
+            path = path[len(GATEWAY_PREFIX):] or "/"
+        return parsed, path
+
+    def _cookie(self, name):
+        for part in self.headers.get("Cookie", "").split(";"):
+            k, sep, v = part.strip().partition("=")
+            if sep and k == name:
+                return v
+        return ""
+
+    def _gateway_user(self):
+        uid = (self.headers.get("X-Trim-Userid") or "").strip()
+        uname = (self.headers.get("X-Trim-Username") or "").strip()
+        if GATEWAY_USER_RE.match(uid) and GATEWAY_USER_RE.match(uname):
+            return uid
+        return ""
+
+    def _session_ok(self):
+        sid = self._cookie(SESSION_COOKIE)
+        if not sid:
+            return False
+        exp = SESSIONS.get(sid)
+        if exp and exp > time.time():
+            return True
+        SESSIONS.pop(sid, None)
+        return False
+
+    def _authorized(self, path):
+        if path == "/api/health":
+            return True
+        if GATEWAY_MODE:
+            # 网关已校验 NAS 登录态；缺少身份头即视为绕过网关的裸访问
+            return bool(self._gateway_user())
+        if path == "/api/login":
+            return True
+        return self._session_ok()
+
+    def _deny(self, path):
+        if GATEWAY_MODE:
+            return self._send(403, {"error": "forbidden: NAS login required"})
+        if path.startswith("/api/"):
+            return self._send(401, {"error": "unauthorized"})
+        return self._send(401, LOGIN_HTML, "text/html; charset=utf-8")
+
+    def do_GET(self):
+        parsed, path = self._route()
+        if not self._authorized(path):
+            return self._deny(path)
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.9-4"})
+            return self._send(200, {"ok": True, "version": "1.0.9-5"})
 
         if path == "/api/data-dir":
             s = load_settings()
@@ -632,9 +755,32 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        parsed = urlparse(self.path)
-        path = parsed.path
+        parsed, path = self._route()
+        if not self._authorized(path):
+            return self._deny(path)
         body = self._body()
+
+        if path == "/api/login":
+            token = body.get("token")
+            if not ACCESS_TOKEN or not isinstance(token, str):
+                return self._send(401, {"error": "unauthorized"})
+            if not hmac.compare_digest(token.strip(), ACCESS_TOKEN):
+                return self._send(401, {"error": "unauthorized"})
+            sid = secrets.token_urlsafe(32)
+            with _lock:
+                SESSIONS[sid] = time.time() + SESSION_TTL
+            return self._send(200, {"ok": True}, extra_headers={
+                "Set-Cookie": "%s=%s; HttpOnly; SameSite=Lax; Path=/; Max-Age=%d" % (
+                    SESSION_COOKIE, sid, SESSION_TTL)
+            })
+
+        if path == "/api/logout":
+            sid = self._cookie(SESSION_COOKIE)
+            with _lock:
+                SESSIONS.pop(sid, None)
+            return self._send(200, {"ok": True}, extra_headers={
+                "Set-Cookie": SESSION_COOKIE + "=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+            })
 
         if path == "/api/note":
             date = body.get("date", "")
@@ -735,17 +881,49 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, {"error": "not found"})
 
 
+if hasattr(socket, "AF_UNIX"):
+    class UnixHTTPServer(ThreadingHTTPServer):
+        """统一网关模式：只监听 Unix Socket，不开放任何 TCP 端口。"""
+        address_family = socket.AF_UNIX
+
+        def server_bind(self):
+            try:
+                if os.path.exists(self.server_address):
+                    os.remove(self.server_address)
+            except OSError:
+                pass
+            super().server_bind()
+            try:
+                os.chmod(self.server_address, 0o666)
+            except OSError:
+                pass
+
+
 def main():
-    port = int(os.environ.get("NOTE_PORT", "8765"))
-    host = os.environ.get("NOTE_HOST", "0.0.0.0")
-    server = ThreadingHTTPServer((host, port), Handler)
-    print("每日速记 Web 版已启动: http://%s:%d  数据目录: %s" % (host, port, data_dir()), flush=True)
+    if GATEWAY_MODE:
+        if not hasattr(socket, "AF_UNIX"):
+            raise SystemExit("当前系统不支持 Unix Socket，无法以统一网关模式启动")
+        sock_dir = os.path.dirname(GATEWAY_SOCKET)
+        if sock_dir:
+            os.makedirs(sock_dir, exist_ok=True)
+        server = UnixHTTPServer(GATEWAY_SOCKET, Handler)
+        print("每日速记 Web 版已启动（统一网关）: %s  数据目录: %s" % (GATEWAY_SOCKET, data_dir()), flush=True)
+    else:
+        port = int(os.environ.get("NOTE_PORT", "8765"))
+        host = os.environ.get("NOTE_HOST", "0.0.0.0")
+        server = ThreadingHTTPServer((host, port), Handler)
+        print("每日速记 Web 版已启动: http://%s:%d  数据目录: %s" % (host, port, data_dir()), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        if GATEWAY_MODE:
+            try:
+                os.remove(GATEWAY_SOCKET)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

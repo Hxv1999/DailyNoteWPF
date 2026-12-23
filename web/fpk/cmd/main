@@ -1,13 +1,14 @@
 #!/bin/bash
 # 每日速记 · 飞牛原生应用生命周期入口
 # 契约：start / stop / status（status 退出码 0=运行中，3=未运行）
-# 使用飞牛系统自带 python3 运行零依赖后端，监听 8765 端口。
+# 使用飞牛系统自带 python3 运行零依赖后端，只监听统一网关 Unix Socket，
+# 不开放独立 TCP 端口；由飞牛 fnOS 统一网关校验 NAS 登录态后转发请求。
 
 LOG_FILE="${TRIM_PKGVAR}/app.log"
 PID_FILE="${TRIM_PKGVAR}/app.pid"
 APP_DIR="${TRIM_APPDEST}/server"
 DATA_DIR="${TRIM_PKGVAR}/data"
-PORT=8765
+SOCKET_PATH="${TRIM_APPDEST}/app.sock"
 
 log_msg() { echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE"; }
 
@@ -48,17 +49,18 @@ start_app() {
 
     # fnOS 注入的用户授权目录 / 数据共享目录，透传给后端以在设置页列出，
     # 用户给权限后即可直接选中 NAS 上已有的笔记文件夹。
-    NOTE_DATA_DIR="$DATA_DIR" NOTE_PORT="$PORT" NOTE_HOST="0.0.0.0" \
+    NOTE_SOCKET="$SOCKET_PATH" NOTE_GATEWAY_PREFIX="/app/dailynote" \
+        NOTE_DATA_DIR="$DATA_DIR" \
         NOTE_ACCESSIBLE_DIRS="${TRIM_DATA_ACCESSIBLE_PATHS:-}" \
         NOTE_DATA_SHARE_PATHS="${TRIM_DATA_SHARE_PATHS:-}" \
         "$py" server.py >> "$LOG_FILE" 2>&1 &
     echo "$!" > "$PID_FILE"
 
-    # 等待端口就绪，最多 15s
+    # 等待 Unix Socket 就绪，最多 15s
     local i=0
     while [ "$i" -lt 30 ]; do
         if check_process "$(cat "$PID_FILE")"; then
-            if curl -s -m 1 "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1; then
+            if "$py" -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect(sys.argv[1]); s.close()' "$SOCKET_PATH" 2>/dev/null; then
                 log_msg "Started, pid=$(cat "$PID_FILE")"
                 return 0
             fi

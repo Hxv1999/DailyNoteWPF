@@ -5,9 +5,11 @@
       "desc": "每日速记 —— 像笔记本一样记录每一天",
       "icon": "images/icon_{0}.png",
       "type": "iframe",
-      "protocol": "http",
-      "port": "8765",
-      "url": "/",
+      "protocol": "",
+      "port": "",
+      "gatewayPrefix": "/app/dailynote",
+      "gatewaySocket": "app.sock",
+      "url": "/app/dailynote/",
       "allUsers": true,
       "noDisplay": false
     }

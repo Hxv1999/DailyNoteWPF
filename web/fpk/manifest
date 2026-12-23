@@ -1,5 +1,5 @@
 appname=dailynote
-version=1.0.9-4
+version=1.0.9-5
 display_name=每日速记
 desc=每日速记是一款轻量、私有的每日笔记应用：像 Word 一样回车自动编号，支持富文本排版（字体、字号、颜色、加粗下划线）、图片粘贴与网址邮箱超链接；同一天可存多篇，还可建多个命名便签，内容搜索、年月筛选与日历快速定位历史。可结合飞牛同步实现多端同步——Windows 桌面端与飞牛 Web 端共用 .hx 数据格式、双向同步，手机浏览器也能随时记。数据只存在 NAS 本地，不上传云端；支持深浅主题、纸张配色、透明模式与默认字体，侧栏可折叠，点击桌面图标直接在飞牛桌面内窗口中打开。
 source=thirdparty
@@ -10,12 +10,11 @@ maintainer_url=https://github.com/Hxv1999/DailyNoteWPF
 distributor=少年如故
 distributor_url=https://github.com/Hxv1999/DailyNoteWPF
 
-os_min_version=1.1.8
+os_min_version=1.1.3100
 
 ctl_stop=true
 checkport=false
 
-service_port=8765
 desktop_uidir=ui
 desktop_applaunchname=dailynote.Application
-changelog=1.0.9-4: 每日速记首个官方商店版本。按天记录，同一天可存多篇，行首回车自动编号（数字/字母/中文/圈号及多级编号）；支持富文本排版、字体字号、颜色与背景高亮、加粗下划线、撤销重做、图片粘贴与网址邮箱超链接；可建多个命名便签，内容搜索、年月筛选与日历快速定位历史；手机端底部类玻璃导航（速记/便签/设置）、深浅主题与纸张配色；数据以 .hx 加密保存在 NAS 本地，可与 Windows 桌面端通过飞牛同步进行双向同步，不上传云端。
+changelog=1.0.9-5: 接入飞牛统一网关，复用 NAS 登录态保护笔记数据，不再开放独立端口。每日速记首个官方商店版本。按天记录，同一天可存多篇，行首回车自动编号（数字/字母/中文/圈号及多级编号）；支持富文本排版、字体字号、颜色与背景高亮、加粗下划线、撤销重做、图片粘贴与网址邮箱超链接；可建多个命名便签，内容搜索、年月筛选与日历快速定位历史；手机端底部类玻璃导航（速记/便签/设置）、深浅主题与纸张配色；数据以 .hx 加密保存在 NAS 本地，可与 Windows 桌面端通过飞牛同步进行双向同步，不上传云端。

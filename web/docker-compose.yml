@@ -1,6 +1,6 @@
 services:
   dailynote:
-    image: dailynote-web:1.0.9-4
+    image: dailynote-web:1.0.9-5
     build: .
     container_name: dailynote
     restart: unless-stopped
@@ -10,6 +10,8 @@ services:
     environment:
       - NOTE_DATA_DIR=/data
       - NOTE_PORT=8765
+      # 可选：自定义访问密钥；不填则首次启动自动生成 /data/access_token.txt
+      # - NOTE_ACCESS_TOKEN=请替换为随机长密钥
       - TZ=Asia/Shanghai
     volumes:
       # 左边改成你飞牛上想存放笔记的目录（需先建好）

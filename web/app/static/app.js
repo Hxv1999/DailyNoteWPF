@@ -49,8 +49,44 @@
     var d = new Date();
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   }
+  var API_BASE = (function () {
+    var m = location.pathname.match(/^(\/app\/dailynote)(?:\/|$)/);
+    return m ? m[1] : '';
+  })();
+  function showLogin() {
+    if (document.getElementById('dnLoginMask')) return;
+    var mask = document.createElement('div');
+    mask.id = 'dnLoginMask';
+    mask.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:rgba(20,30,45,.45)';
+    mask.innerHTML = '<div style="width:min(92vw,340px);background:#fff;color:#1f2d3d;border-radius:16px;padding:24px;box-shadow:0 12px 36px rgba(0,0,0,.2);font-family:system-ui,sans-serif">' +
+      '<div style="font-size:18px;font-weight:600;margin-bottom:8px">每日速记 · 访问验证</div>' +
+      '<div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:14px">请输入访问密钥（数据目录 access_token.txt 或 NOTE_ACCESS_TOKEN）</div>' +
+      '<input id="dnLoginToken" type="password" placeholder="访问密钥" style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d8e1ec;border-radius:9px;font-size:14px">' +
+      '<button id="dnLoginBtn" type="button" style="width:100%;margin-top:12px;padding:10px;border:0;border-radius:9px;background:#4b7ec4;color:#fff;font-size:14px;font-weight:600;cursor:pointer">进入</button>' +
+      '<div id="dnLoginErr" style="min-height:16px;margin-top:8px;font-size:12px;color:#d64545"></div></div>';
+    document.body.appendChild(mask);
+    function submit() {
+      var v = document.getElementById('dnLoginToken').value.trim();
+      var err = document.getElementById('dnLoginErr');
+      if (!v) { err.textContent = '请输入访问密钥'; return; }
+      err.textContent = '';
+      fetch(API_BASE + '/api/login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: v })
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d && d.ok) location.reload();
+        else err.textContent = '访问密钥不正确';
+      }).catch(function () { err.textContent = '请求失败，请重试'; });
+    }
+    document.getElementById('dnLoginBtn').onclick = submit;
+    document.getElementById('dnLoginToken').onkeydown = function (e) { if (e.key === 'Enter') submit(); };
+    document.getElementById('dnLoginToken').focus();
+  }
   function api(path, opts) {
-    return fetch(path, opts).then(function (r) { return r.json(); });
+    return fetch(API_BASE + path, opts).then(function (r) {
+      if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
+      return r.json();
+    });
   }
   function post(path, obj) {
     return api(path, {
