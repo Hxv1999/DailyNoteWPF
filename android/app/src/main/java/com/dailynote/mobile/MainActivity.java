@@ -76,9 +76,9 @@ public class MainActivity extends Activity {
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private final Handler ui = new Handler(Looper.getMainLooper());
 
-    private WallpaperBlurView wallpaper;
     private View ambient;
     private FrameLayout root;
+    private LinearLayout rootShell;
     private View statusSpacer;
     private FrameLayout pageHost;
     private View pageNotes, pageStickies, pageSettings;
@@ -194,23 +194,17 @@ public class MainActivity extends Activity {
         setNativeIcon("auto".equals(initIcon) ? (isNightNow() ? "dark" : "light") : initIcon);
 
         Window w = getWindow();
-        WindowCompat.setDecorFitsSystemWindows(w, false);
-        w.setStatusBarColor(Color.TRANSPARENT);
-        w.setNavigationBarColor(Color.TRANSPARENT);
+        // 小米原生状态栏：由系统正常占位绘制，App 只把状态栏/导航栏颜色设为同色，不穿透、不透壁纸
+        WindowCompat.setDecorFitsSystemWindows(w, true);
+        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         if (Build.VERSION.SDK_INT >= 28) w.setNavigationBarDividerColor(Color.TRANSPARENT);
         if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
-        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        w.getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
 
         buildRoot();
         ViewCompat.setOnApplyWindowInsetsListener(w.getDecorView(), (v, insets) -> {
-            statusTop = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top;
-            navBottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
-            statusSpacer.getLayoutParams().height = statusTop;
-            statusSpacer.requestLayout();
+            statusTop = 0;
+            navBottom = 0;
+            statusSpacer.getLayoutParams().height = 0;
             applyNavLayout();
             return insets;
         });
@@ -225,22 +219,21 @@ public class MainActivity extends Activity {
 
     private void buildRoot() {
         root = new FrameLayout(this);
-        wallpaper = new WallpaperBlurView(this);
-        root.addView(wallpaper, new FrameLayout.LayoutParams(-1, -1));
-
         ambient = new View(this);
         ambient.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0x334A7CFF, 0x2222C3D6, 0x1E7C6CF6}));
+                new int[]{0x144A7CFF, 0x0C22C3D6, 0x0A7C6CF6}));
         root.addView(ambient, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout shell = col();
+        rootShell = col();
         statusSpacer = new View(this);
-        shell.addView(statusSpacer, new LinearLayout.LayoutParams(-1, 0));
+        rootShell.addView(statusSpacer, new LinearLayout.LayoutParams(-1, 0));
         pageHost = new FrameLayout(this);
-        shell.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(shell, new FrameLayout.LayoutParams(-1, -1));
+        rootShell.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(rootShell, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
     }
+
+    private int pageBgColor() { return dark ? 0xFF0F1726 : 0xFFF1F5FB; }
 
     /* ---------- 设置应用 ---------- */
     private void applySettings() {
@@ -252,12 +245,12 @@ public class MainActivity extends Activity {
 
         int blur = S.optInt("blur", 32);
         String glass = S.optString("glass", "mi");
-        wallpaper.configure(Math.max(8, blur), !"solid".equals(glass), dark);
-        ambient.setVisibility(S.optBoolean("ambient", true) ? View.VISIBLE : View.GONE);
+        int bg = pageBgColor();
+        root.setBackgroundColor(bg);
+        ambient.setAlpha(0.35f + Math.max(8, Math.min(64, blur)) / 64f * 0.65f);
+        ambient.setVisibility(S.optBoolean("ambient", true) && !"solid".equals(glass) ? View.VISIBLE : View.GONE);
 
         String nav = S.optString("nav", "auto");
-        String navMode = "auto".equals(nav) ? ("mi".equals(glass) ? "mi" : "ios") : nav;
-        applyWindowBlur(navMode);
         applyNavLayout();
         for (GlassView g : glassCards) {
             g.configure(glass, S.optInt("alpha", 62), px(S.optInt("radius", 22)), S.optInt("gloss", 70), dark);
@@ -269,7 +262,10 @@ public class MainActivity extends Activity {
         if (saveBadge != null) saveBadge.setTextColor(muted);
         if (wordCount != null) wordCount.setTextColor(muted);
         if (stickySub != null) stickySub.setTextColor(muted);
-        WindowInsetsControllerCompat c = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        Window w = getWindow();
+        w.setStatusBarColor(bg);
+        w.setNavigationBarColor(bg);
+        WindowInsetsControllerCompat c = WindowCompat.getInsetsController(w, w.getDecorView());
         c.setAppearanceLightStatusBars(!dark);
         c.setAppearanceLightNavigationBars(!dark);
 
@@ -278,23 +274,6 @@ public class MainActivity extends Activity {
         if (!iconMode.equals(lastNativeIcon)) {
             setNativeIcon(iconMode);
             lastNativeIcon = iconMode;
-        }
-    }
-
-    private void applyWindowBlur(String navMode) {
-        if (Build.VERSION.SDK_INT >= 31) {
-            Window w = getWindow();
-            WindowManager.LayoutParams lp = w.getAttributes();
-            boolean mi = "mi".equals(navMode) || "mi".equals(S.optString("glass", "mi"));
-            if (mi) {
-                w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                lp.setBlurBehindRadius(Math.max(28, Math.min(96, S.optInt("blur", 32) * 2)));
-                w.setDimAmount(0f);
-            } else {
-                w.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-                lp.setBlurBehindRadius(0);
-            }
-            w.setAttributes(lp);
         }
     }
 
@@ -323,7 +302,7 @@ public class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         LinearLayout body = col();
-        body.setPadding(px(16), px(6), px(16), px(24));
+        body.setPadding(px(16), px(6), px(16), px(10));
         int textColor = dark ? 0xFFEAF1FF : 0xFF16253D;
         int muted = dark ? 0xFF93A4C2 : 0xFF6D7F9C;
 
@@ -368,7 +347,9 @@ public class MainActivity extends Activity {
         redoBtn = fmtText("↷", textColor, v -> { editor.doRedo(); syncUndoButtons(); });
         fmt.addView(undoBtn);
         fmt.addView(redoBtn);
-        fmt.addView(fmtText("|", muted, null));
+        TextView sep = fmtText("|", muted, null);
+        sep.setMinWidth(px(8));
+        fmt.addView(sep);
         fmt.addView(fmtText("B", textColor, v -> editor.applyFormat("bold")));
         fmt.addView(fmtText("I", textColor, v -> editor.applyFormat("italic")));
         fmt.addView(fmtText("U", textColor, v -> editor.applyFormat("underline")));
@@ -409,8 +390,8 @@ public class MainActivity extends Activity {
     private TextView fmtText(String text, int color, View.OnClickListener l) {
         TextView t = label(text, 14, color, true);
         t.setGravity(Gravity.CENTER);
-        t.setMinWidth(px(34));
-        t.setPadding(px(4), px(5), px(4), px(5));
+        t.setMinWidth(px(28));
+        t.setPadding(px(3), px(5), px(3), px(5));
         t.setOnClickListener(l);
         return t;
     }
@@ -504,7 +485,7 @@ public class MainActivity extends Activity {
     private void buildStickiesPage() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = col();
-        body.setPadding(px(16), px(6), px(16), px(24));
+        body.setPadding(px(16), px(6), px(16), px(10));
         int textColor = dark ? 0xFFEAF1FF : 0xFF16253D;
         int muted = dark ? 0xFF93A4C2 : 0xFF6D7F9C;
 
@@ -564,7 +545,7 @@ public class MainActivity extends Activity {
     private void buildSettingsPage() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout body = col();
-        body.setPadding(px(16), px(6), px(16), px(24));
+        body.setPadding(px(16), px(6), px(16), px(10));
         int textColor = dark ? 0xFFEAF1FF : 0xFF16253D;
         int muted = dark ? 0xFF93A4C2 : 0xFF6D7F9C;
 
@@ -601,7 +582,7 @@ public class MainActivity extends Activity {
         }
         c1.addView(modeGrid, new LinearLayout.LayoutParams(-1, -2));
         c1.addView(segRow("导航栏", new String[]{"auto", "mi", "ios"}, new String[]{"跟随效果", "小米通栏", "悬浮胶囊"}, "nav"));
-        c1.addView(sliderRow("模糊强度", "blur", 8, 64));
+        c1.addView(sliderRow("氛围强度", "blur", 8, 64));
         c1.addView(sliderRow("通透度", "alpha", 30, 95));
         c1.addView(sliderRow("圆角", "radius", 10, 30));
         c1.addView(sliderRow("边缘光泽", "gloss", 0, 100));
@@ -852,22 +833,25 @@ public class MainActivity extends Activity {
     }
 
     private void applyNavLayout() {
-        if (navBar == null) return;
         String nav = S.optString("nav", "auto");
         String mode = "auto".equals(nav) ? ("mi".equals(S.optString("glass", "mi")) ? "mi" : "ios") : nav;
+        // 页面内容统一为底部导航留出空间，避免与底部按钮/状态栏文字重叠
+        rootShell.setPadding(0, 0, 0, "mi".equals(mode) ? px(56) : px(82));
+        if (navBar == null) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) navBar.getLayoutParams();
         int muted = dark ? 0xFF93A4C2 : 0xFF6D7F9C;
         if ("mi".equals(mode)) {
+            // 小米原生：贴底通栏、无底色、无分割线，系统状态栏/手势条由系统原生绘制
             navBar.configure("mi", 0, 0, 0, dark);
             navBar.setBackgroundColor(Color.TRANSPARENT);
             lp.setMargins(0, 0, 0, 0);
-            lp.height = px(56) + navBottom;
-            navBar.setPadding(px(10), px(6), px(10), navBottom);
+            lp.height = px(56);
+            navBar.setPadding(px(10), px(6), px(10), 0);
             navIndicator.setLayoutParams(new FrameLayout.LayoutParams(px(96), px(38)));
-            navIndicator.setBackground(round(dark ? 0x33FFFFFF : 0x1A3676F5, 13));
+            navIndicator.setBackground(round(dark ? 0x26FFFFFF : 0x123676F5, 13));
         } else {
             navBar.configure(S.optString("glass", "ios"), S.optInt("alpha", 62), px(26), S.optInt("gloss", 70), dark);
-            lp.setMargins(px(12), 0, px(12), navBottom + px(10));
+            lp.setMargins(px(12), 0, px(12), px(10));
             lp.height = px(62);
             navBar.setPadding(px(5), px(5), px(5), px(5));
             navIndicator.setLayoutParams(new FrameLayout.LayoutParams(px(104), px(52)));

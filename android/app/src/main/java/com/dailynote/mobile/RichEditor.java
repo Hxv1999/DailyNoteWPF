@@ -15,6 +15,7 @@ import android.text.style.StyleSpan;
 import android.text.style.UnderlineSpan;
 import android.graphics.Typeface;
 import android.util.AttributeSet;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.widget.EditText;
 
@@ -48,6 +49,7 @@ final class RichEditor extends EditText {
         setHintTextColor(0xFF9AA9C0);
         setTextSize(textSizeSp);
         setLineSpacing(0, 1.65f);
+        setGravity(Gravity.TOP | Gravity.START);
         setPadding(0, 8, 0, 16);
         addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
