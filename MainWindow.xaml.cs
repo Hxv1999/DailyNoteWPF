@@ -37,6 +37,7 @@ namespace DailyNote
         private bool loadingFile;
         private bool suppressSync;
         private string lastText = "";
+        private string lastSavedSig = "";
         private string currentFile;
         private string currentKey;
         private DateTime currentDate;
@@ -46,6 +47,18 @@ namespace DailyNote
         private string currentStickyId;
         private List<Store.Sticky> stickies = new List<Store.Sticky>();
         private string lastStickiesUpdated = "";
+        // 单独加密：当前速记 / 便签的锁定状态；密码只在本次运行内缓存，程序退出后需重新输入
+        private bool noteLocked, noteUnlocked;
+        private string notePassword, noteCipher = "";
+        private readonly Dictionary<string, string> notePasswords = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> stickyPasswords = new Dictionary<string, string>();
+        // 离开某篇速记/便签（或窗口隐藏/最小化）的时刻：超过「离开后自动锁定」时长后清除口令缓存，需重新输入密码
+        private readonly Dictionary<string, DateTime> noteLeftAt = new Dictionary<string, DateTime>();
+        private readonly Dictionary<string, DateTime> stickyLeftAt = new Dictionary<string, DateTime>();
+        private DispatcherTimer autoLockTimer;
+        private bool appLockActive;
+        // 打开加密速记/便签时自动弹出密码框的防重入标志
+        private bool autoUnlockPrompting;
         private bool navCollapsed;
         private const double NavExpandedWidth = 186;
         private bool dateSectionCollapsed;
@@ -85,6 +98,13 @@ namespace DailyNote
             AddHandler(Hyperlink.ClickEvent, new RoutedEventHandler(NoteBox_LinkClick));
 
             cfg = Store.Load();
+            Store.ActiveSettings = cfg;
+            // 填写了访问密钥但尚未识别创建人时，按共享文件夹内密钥指纹自动补出同步账号
+            if (!string.IsNullOrWhiteSpace(cfg.sync_key) && string.IsNullOrWhiteSpace(cfg.sync_creator))
+            {
+                string det = Store.DetectCreatorByKey(cfg);
+                if (!string.IsNullOrEmpty(det)) { cfg.sync_creator = det; Store.Save(cfg); }
+            }
             ApplyDefaultFont();
             RestoreWindowBounds();
             ShowInTaskbar = true;
@@ -97,7 +117,7 @@ namespace DailyNote
             SizeChanged += MainWindow_SizeChanged;
 
             // saveTimer 必须先建好：下面给 noteBox 赋值会触发 TextChanged
-            saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
             saveTimer.Tick += (s, e) => SaveCurrent();
             undoCommitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             undoCommitTimer.Tick += (s, e) => { undoCommitTimer.Stop(); CommitUndoSnapshot(); };
@@ -121,6 +141,11 @@ namespace DailyNote
             syncTimer.Tick += (s, e) => CheckRemoteChange();
             syncTimer.Start();
 
+            // 离开后自动锁定：每 5 秒检查一次，超时清除已解锁口令（当前加密项若在后台/托盘中则切回锁定占位）
+            autoLockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            autoLockTimer.Tick += (s, e) => AutoLockTick();
+            autoLockTimer.Start();
+
             Ui.UseCustomCaption(this, 42, true);
             verBtn.Content = "v" + UpdateService.DisplayVersion;
             InitFormatBar();
@@ -131,6 +156,8 @@ namespace DailyNote
             lastStickiesUpdated = Store.StickiesUpdated(cfg);
             RenderDateList();
             RenderStickyList();
+            UpdateLockButton();
+            InitAppLockUI();
         }
 
         /// <summary>初始化格式工具栏：系统已安装字体（中文名+字体预览）+ 常用字号 + 取色板。</summary>
@@ -442,10 +469,12 @@ namespace DailyNote
         private void OpenDate(DateTime date, bool notify) { OpenNote(Store.NoteKeyFor(date, 0), notify); }
 
         /// <summary>打开指定笔记键（yyyy-MM-dd 或 yyyy-MM-dd-N）；内容与光标都按各自文件独立保存。</summary>
-        private void OpenNote(string key, bool notify)
+        private void OpenNote(string key, bool notify, bool skipSave = false)
         {
             if (!Store.IsNoteKey(key)) return;
-            SaveCurrent();
+            if (!skipSave) SaveCurrent();
+            // 记录离开上一篇（速记或便签）的时刻；超过「离开后自动锁定」时长后缓存失效，需重新输密码
+            MarkCurrentLeft();
 
             currentStickyId = null;   // 切回"按日期"模式
             currentKey = key;
@@ -454,15 +483,58 @@ namespace DailyNote
             if (currentDate == DateTime.Today) Store.EnsureTodayFile(cfg, currentFile);
 
             loadingFile = true;
-            noteBox.Document = Store.LoadDocument(currentFile);
-            int caret = Store.LoadCaret(cfg, currentKey);
-            noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
+            noteLocked = false; noteUnlocked = false; notePassword = null; noteCipher = "";
+            var meta = Store.ReadNoteMeta(currentFile);
+            bool placeholder = false;
+            if (meta.locked)
+            {
+                noteLocked = true; noteCipher = meta.cipher;
+                string cached;
+                if (notePasswords.TryGetValue(key, out cached))
+                {
+                    // 离开已超过自动锁定时长 → 缓存口令作废，回到锁定占位重新输密码；宽限期内直接免密打开
+                    DateTime left;
+                    if (noteLeftAt.TryGetValue(key, out left) && DateTime.Now - left >= TimeSpan.FromMinutes(AutoLockMinutes))
+                    {
+                        notePasswords.Remove(key); noteLeftAt.Remove(key);
+                    }
+                    else
+                    {
+                        noteLeftAt.Remove(key);
+                        try
+                        {
+                            string decHtml, decText;
+                            DnCrypto.DecryptItem(cached, meta.cipher, out decHtml, out decText);
+                            noteBox.Document = DocumentFromDecrypted(decHtml, decText);
+                            noteUnlocked = true; notePassword = cached;
+                        }
+                        catch { notePasswords.Remove(key); }
+                    }
+                }
+                if (!noteUnlocked)
+                {
+                    ShowLockedDocument("🔒 这篇速记已单独加密，点击工具栏的 🔒 输入密码解锁");
+                    placeholder = true;
+                }
+            }
+            else
+            {
+                noteBox.Document = Store.LoadDocument(currentFile);
+            }
+            if (!placeholder)
+            {
+                int caret = Store.LoadCaret(cfg, currentKey);
+                noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
+            }
             loadingFile = false;
-            lastText = RichText.GetText(noteBox.Document);
+            lastText = placeholder ? "" : RichText.GetText(noteBox.Document);
             saveTimer.Stop();
             ResetUndoStack();
             lastHxUpdated = Store.HxUpdated(currentFile);
             noteBox.IsEnabled = true;
+            noteBox.IsReadOnly = placeholder;
+            lastSavedSig = placeholder ? "" : CurrentDocSig();
+            UpdateLockButton();
 
             if (dateBtn != null)
             {
@@ -473,6 +545,8 @@ namespace DailyNote
             RenderDateList();
             RenderStickyList();
             if (notify) ShowToast("已切换到 " + key);
+            // 打开的是单独加密的速记且尚未解锁：直接自动弹出密码框，不必再点工具栏的 🔒
+            if (placeholder) AutoPromptUnlockIfLocked();
         }
 
         private void DateBtn_Click(object sender, RoutedEventArgs e)
@@ -846,21 +920,55 @@ namespace DailyNote
                 id = Guid.NewGuid().ToString("N"),
                 name = name,
                 html = "", text = "",
-                updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss")
+                updated = Store.NextUpdated()
             };
             stickies.Add(st);
             lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
             OpenSticky(st.id);
         }
 
-        private void OpenSticky(string id)
+        private void OpenSticky(string id, bool skipSave = false)
         {
-            SaveCurrent();
+            if (!skipSave) SaveCurrent();
+            // 记录离开上一篇（速记或便签）的时刻；超过自动锁定时长后缓存失效，需重新输密码
+            MarkCurrentLeft();
             var st = stickies.FirstOrDefault(x => x.id == id);
             if (st == null) return;
             currentStickyId = id;
+            noteLocked = false; noteUnlocked = false; notePassword = null; noteCipher = "";
             loadingFile = true;
-            if (string.IsNullOrEmpty(st.html))
+            bool placeholder = false;
+            if (st.locked && !string.IsNullOrEmpty(st.cipher))
+            {
+                string cached;
+                bool ok = false;
+                if (stickyPasswords.TryGetValue(id, out cached))
+                {
+                    DateTime left;
+                    if (stickyLeftAt.TryGetValue(id, out left) && DateTime.Now - left >= TimeSpan.FromMinutes(AutoLockMinutes))
+                    {
+                        stickyPasswords.Remove(id); stickyLeftAt.Remove(id);
+                    }
+                    else
+                    {
+                        stickyLeftAt.Remove(id);
+                        try
+                        {
+                            string decHtml, decText;
+                            DnCrypto.DecryptItem(cached, st.cipher, out decHtml, out decText);
+                            noteBox.Document = DocumentFromDecrypted(decHtml, decText);
+                            ok = true;
+                        }
+                        catch { stickyPasswords.Remove(id); }
+                    }
+                }
+                if (!ok)
+                {
+                    ShowLockedDocument("🔒 便签「" + st.name + "」已单独加密，点击工具栏的 🔒 输入密码解锁");
+                    placeholder = true;
+                }
+            }
+            else if (string.IsNullOrEmpty(st.html))
             {
                 var pd = new FlowDocument();
                 RichText.SetPlainText(pd, st.text);
@@ -868,11 +976,16 @@ namespace DailyNote
             }
             else noteBox.Document = RichText.FromHtml(st.html);
             loadingFile = false;
-            lastText = RichText.GetText(noteBox.Document);
+            lastText = placeholder ? "" : RichText.GetText(noteBox.Document);
             saveTimer.Stop();
             ResetUndoStack();
-            if (dateBtn != null) dateBtn.Content = "📌 " + st.name;
+            noteBox.IsReadOnly = placeholder;
+            lastSavedSig = placeholder ? "" : CurrentDocSig();
+            UpdateLockButton();
+            if (dateBtn != null) dateBtn.Content = (st.locked && !string.IsNullOrEmpty(st.cipher) ? "🔒 " : "📌 ") + st.name;
             RenderStickyList(); RenderDateList();
+            // 点开的是单独加密的便签且尚未解锁：直接自动弹出密码框，不必再点工具栏的 🔒
+            if (placeholder) AutoPromptUnlockIfLocked();
         }
 
         private void RenameSticky(string id)
@@ -882,7 +995,7 @@ namespace DailyNote
             var dlg = new InputDialog("重命名便签", "便签名称：", st.name) { Owner = this };
             if (dlg.ShowDialog() != true) return;
             st.name = string.IsNullOrWhiteSpace(dlg.InputText) ? st.name : dlg.InputText.Trim();
-            st.updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+            st.updated = Store.NextUpdated(st.updated);
             lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
             RenderStickyList();
             if (currentStickyId == id && dateBtn != null) dateBtn.Content = "📌 " + st.name;
@@ -900,6 +1013,21 @@ namespace DailyNote
             else RenderStickyList();
         }
 
+        /// <summary>当前文档内容签名（加密态 + 富文本 HTML + 纯文本）：未变化时自动保存直接跳过。</summary>
+        private string CurrentDocSig()
+        {
+            if (noteBox == null || noteBox.Document == null) return "";
+            bool locked;
+            if (currentStickyId != null)
+            {
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                locked = st != null && st.locked;
+            }
+            else locked = noteLocked;
+            return (locked ? "L:" : "P:") + RichText.ToHtml(noteBox.Document) + "\u0001" + RichText.GetText(noteBox.Document);
+        }
+
+        /// <summary>自动保存：内容与上次加载/保存的一致时不写盘、不刷新 updated，避免触发另一端无谓重载。</summary>
         private void SaveCurrent()
         {
             saveTimer.Stop();
@@ -909,17 +1037,44 @@ namespace DailyNote
                 // 便签模式：把编辑区内容写回对应便签
                 var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
                 if (st == null) return;
-                st.html = RichText.ToHtml(noteBox.Document);
-                st.text = RichText.GetText(noteBox.Document);
-                st.updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+                string stickySig = CurrentDocSig();
+                if (stickySig == lastSavedSig) return;
+                if (st.locked && !string.IsNullOrEmpty(st.cipher))
+                {
+                    string pwd;
+                    if (!stickyPasswords.TryGetValue(st.id, out pwd)) return; // 未解锁不覆盖密文
+                    st.cipher = DnCrypto.EncryptItem(pwd, RichText.ToHtml(noteBox.Document), RichText.GetText(noteBox.Document));
+                    st.html = ""; st.text = "";
+                }
+                else
+                {
+                    st.html = RichText.ToHtml(noteBox.Document);
+                    st.text = RichText.GetText(noteBox.Document);
+                }
+                st.updated = Store.NextUpdated(st.updated);
                 lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+                lastSavedSig = stickySig;
                 return;
             }
             if (currentFile == null) return;
+            string noteSig = CurrentDocSig();
+            if (noteSig == lastSavedSig) return;
+            if (noteLocked)
+            {
+                if (!noteUnlocked || string.IsNullOrEmpty(notePassword)) return;
+                string cipher = DnCrypto.EncryptItem(notePassword,
+                    RichText.ToHtml(noteBox.Document), RichText.GetText(noteBox.Document));
+                noteCipher = cipher;
+                Store.SaveLockedDocument(currentFile, cipher);
+                lastHxUpdated = Store.HxUpdated(currentFile);
+                lastSavedSig = noteSig;
+                return;
+            }
             Store.SaveDocument(currentFile, noteBox.Document);
             Store.SaveCaret(cfg, currentKey, RichText.GetOffset(noteBox.Document, noteBox.CaretPosition));
             // 记录自己刚写入的时间戳，避免被下面的轮询误判为"对端改动"。
             lastHxUpdated = Store.HxUpdated(currentFile);
+            lastSavedSig = noteSig;
         }
 
         /// <summary>
@@ -952,17 +1107,43 @@ namespace DailyNote
                     {
                         int sCaret = RichText.GetOffset(noteBox.Document, noteBox.CaretPosition);
                         applyingRemote = true; loadingFile = true;
-                        if (string.IsNullOrEmpty(cur.html))
+                        bool placeholder = false;
+                        if (cur.locked && !string.IsNullOrEmpty(cur.cipher))
+                        {
+                            string pwd;
+                            bool ok = false;
+                            if (stickyPasswords.TryGetValue(cur.id, out pwd))
+                            {
+                                try
+                                {
+                                    string dh, dt;
+                                    DnCrypto.DecryptItem(pwd, cur.cipher, out dh, out dt);
+                                    noteBox.Document = DocumentFromDecrypted(dh, dt);
+                                    ok = true;
+                                }
+                                catch { stickyPasswords.Remove(cur.id); }
+                            }
+                            if (!ok)
+                            {
+                                ShowLockedDocument("🔒 便签「" + cur.name + "」已单独加密，点击工具栏的 🔒 输入密码解锁");
+                                placeholder = true;
+                            }
+                        }
+                        else if (string.IsNullOrEmpty(cur.html))
                         {
                             var pd = new FlowDocument();
                             RichText.SetPlainText(pd, cur.text);
                             noteBox.Document = pd;
                         }
                         else noteBox.Document = RichText.FromHtml(cur.html);
-                        noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, Math.Min(sCaret, RichText.GetText(noteBox.Document).Length));
+                        noteBox.IsReadOnly = placeholder;
+                        if (!placeholder)
+                            noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, Math.Min(sCaret, RichText.GetText(noteBox.Document).Length));
                         loadingFile = false; applyingRemote = false;
-                        lastText = RichText.GetText(noteBox.Document);
+                        lastText = placeholder ? "" : RichText.GetText(noteBox.Document);
+                        lastSavedSig = placeholder ? "" : CurrentDocSig();
                         ResetUndoStack();
+                        UpdateLockButton();
                     }
                     RenderStickyList();
                     return;
@@ -975,14 +1156,46 @@ namespace DailyNote
                 int caret = RichText.GetOffset(noteBox.Document, noteBox.CaretPosition);
                 applyingRemote = true;
                 loadingFile = true;
-                noteBox.Document = Store.LoadDocument(currentFile);
-                noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
+                var rmeta = Store.ReadNoteMeta(currentFile);
+                bool rPlaceholder = false;
+                if (rmeta.locked)
+                {
+                    noteLocked = true; noteUnlocked = false; notePassword = null; noteCipher = rmeta.cipher;
+                    string pwd;
+                    if (notePasswords.TryGetValue(currentKey, out pwd))
+                    {
+                        try
+                        {
+                            string dh, dt;
+                            DnCrypto.DecryptItem(pwd, rmeta.cipher, out dh, out dt);
+                            noteBox.Document = DocumentFromDecrypted(dh, dt);
+                            noteUnlocked = true; notePassword = pwd;
+                            noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, Math.Min(caret, RichText.GetText(noteBox.Document).Length));
+                        }
+                        catch { notePasswords.Remove(currentKey); }
+                    }
+                    if (!noteUnlocked)
+                    {
+                        ShowLockedDocument("🔒 这篇速记已单独加密，点击工具栏的 🔒 输入密码解锁");
+                        rPlaceholder = true;
+                    }
+                }
+                else
+                {
+                    noteLocked = false; noteUnlocked = false; notePassword = null; noteCipher = "";
+                    notePasswords.Remove(currentKey);
+                    noteBox.Document = Store.LoadDocument(currentFile);
+                    noteBox.CaretPosition = RichText.GetPosition(noteBox.Document, caret);
+                }
+                noteBox.IsReadOnly = rPlaceholder;
                 loadingFile = false;
                 applyingRemote = false;
-                lastText = RichText.GetText(noteBox.Document);
+                lastText = rPlaceholder ? "" : RichText.GetText(noteBox.Document);
+                lastSavedSig = rPlaceholder ? "" : CurrentDocSig();
                 ResetUndoStack();
                 lastHxUpdated = remote;
-                ShowToast("已同步飞牛端的修改");
+                UpdateLockButton();
+                if (!rPlaceholder) ShowToast("已同步飞牛端的修改");
             }
             catch { }
         }
@@ -1052,7 +1265,8 @@ namespace DailyNote
         {
             MainWindow_StateChanged(this, EventArgs.Empty);
             UpdateDateScrollMaxHeight();
-            noteBox.Focus();
+            if (appLockActive) lockPinBox.Focus();
+            else noteBox.Focus();
             Topmost = pinned;
         }
 
@@ -1068,6 +1282,7 @@ namespace DailyNote
             dayTimer?.Stop();
             linkTimer?.Stop();
             syncTimer?.Stop();
+            autoLockTimer?.Stop();
             if (trayIcon != null) { trayIcon.Visible = false; trayIcon.Dispose(); trayIcon = null; }
             if (trayMenu != null) { trayMenu.Dispose(); trayMenu = null; }
         }
@@ -1157,9 +1372,140 @@ namespace DailyNote
             return null;
         }
 
+        /// <summary>离开速记/便签后自动重新锁定的分钟数（设置项 autolock_minutes，最小 1，默认 5）。</summary>
+        private int AutoLockMinutes
+        {
+            get { return Store.Settings.NormalizeAutoLock(cfg != null ? cfg.autolock_minutes : 5); }
+        }
+
+        /// <summary>记录当前打开的已解锁项「离开时刻」，并清理已超时的口令缓存。</summary>
+        private void MarkCurrentLeft()
+        {
+            DateTime now = DateTime.Now;
+            if (currentStickyId != null)
+            {
+                if (stickyPasswords.ContainsKey(currentStickyId) && !stickyLeftAt.ContainsKey(currentStickyId))
+                    stickyLeftAt[currentStickyId] = now;
+            }
+            else if (!string.IsNullOrEmpty(currentKey))
+            {
+                if (notePasswords.ContainsKey(currentKey) && !noteLeftAt.ContainsKey(currentKey))
+                    noteLeftAt[currentKey] = now;
+            }
+            PruneExpiredPasswords(now);
+        }
+
+        /// <summary>清除离开已超过自动锁定时长的口令缓存。</summary>
+        private void PruneExpiredPasswords(DateTime now)
+        {
+            TimeSpan ttl = TimeSpan.FromMinutes(AutoLockMinutes);
+            foreach (var k in stickyLeftAt.Where(kv => now - kv.Value >= ttl).Select(kv => kv.Key).ToList())
+            {
+                stickyLeftAt.Remove(k);
+                stickyPasswords.Remove(k);
+            }
+            foreach (var k in noteLeftAt.Where(kv => now - kv.Value >= ttl).Select(kv => kv.Key).ToList())
+            {
+                noteLeftAt.Remove(k);
+                notePasswords.Remove(k);
+            }
+        }
+
+        /// <summary>让当前加密项立即回到锁定占位（清除它的口令缓存，不动其它项）。</summary>
+        private void RelockCurrentItem(bool saveFirst)
+        {
+            if (saveFirst) SaveCurrent();
+            saveTimer.Stop();
+            if (currentStickyId != null)
+            {
+                stickyPasswords.Remove(currentStickyId);
+                stickyLeftAt.Remove(currentStickyId);
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                if (st != null && st.locked && !string.IsNullOrEmpty(st.cipher))
+                {
+                    loadingFile = true;
+                    ShowLockedDocument("🔒 便签「" + st.name + "」已单独加密，点击工具栏的 🔒 输入密码解锁");
+                    loadingFile = false;
+                    noteBox.IsReadOnly = true;
+                    lastText = "";
+                    ResetUndoStack();
+                }
+                UpdateLockButton();
+                return;
+            }
+            if (!string.IsNullOrEmpty(currentKey) && !string.IsNullOrEmpty(currentFile))
+            {
+                notePasswords.Remove(currentKey);
+                noteLeftAt.Remove(currentKey);
+                var meta = Store.ReadNoteMeta(currentFile);
+                if (meta.locked)
+                {
+                    noteLocked = true; noteUnlocked = false; notePassword = null; noteCipher = meta.cipher;
+                    loadingFile = true;
+                    ShowLockedDocument("🔒 这篇速记已单独加密，点击工具栏的 🔒 输入密码解锁");
+                    loadingFile = false;
+                    noteBox.IsReadOnly = true;
+                    lastText = "";
+                    ResetUndoStack();
+                }
+                UpdateLockButton();
+            }
+        }
+
+        /// <summary>自动锁定定时器：清理超时缓存；窗口处于托盘/最小化时，把已超时的当前加密项切回锁定占位。</summary>
+        private void AutoLockTick()
+        {
+            DateTime now = DateTime.Now;
+            PruneExpiredPasswords(now);
+            if (IsVisible && WindowState != WindowState.Minimized) return;
+            if (currentStickyId != null)
+            {
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                if (st != null && st.locked && !string.IsNullOrEmpty(st.cipher) && !stickyPasswords.ContainsKey(st.id))
+                    RelockCurrentItem(false);
+            }
+            else if (noteLocked && noteUnlocked && !string.IsNullOrEmpty(currentKey) && !notePasswords.ContainsKey(currentKey))
+            {
+                RelockCurrentItem(false);
+            }
+        }
+
+        /// <summary>窗口从托盘/最小化恢复时：如果离开已超过自动锁定时长则回到锁定占位，否则仍处于宽限期免密。</summary>
+        private void CheckExpiredOnReturn()
+        {
+            DateTime now = DateTime.Now;
+            TimeSpan ttl = TimeSpan.FromMinutes(AutoLockMinutes);
+            PruneExpiredPasswords(now);
+            if (currentStickyId != null)
+            {
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                if (st != null && st.locked && !string.IsNullOrEmpty(st.cipher))
+                {
+                    DateTime left;
+                    if (!stickyPasswords.ContainsKey(st.id) ||
+                        (stickyLeftAt.TryGetValue(st.id, out left) && now - left >= ttl))
+                        RelockCurrentItem(false);
+                    else
+                        stickyLeftAt.Remove(st.id); // 回到该便签，视为活动状态
+                }
+                return;
+            }
+            if (noteLocked && !string.IsNullOrEmpty(currentKey))
+            {
+                DateTime left;
+                if (!noteUnlocked || !notePasswords.ContainsKey(currentKey) ||
+                    (noteLeftAt.TryGetValue(currentKey, out left) && now - left >= ttl))
+                {
+                    if (noteUnlocked) RelockCurrentItem(false);
+                }
+                else noteLeftAt.Remove(currentKey);
+            }
+        }
+
         private void HideToTray()
         {
             SaveCurrent();
+            MarkCurrentLeft(); // 隐藏到托盘算离开：超过自动锁定时长后需重新输密码
             if (trayIcon != null) trayIcon.Visible = true;
             Hide();
         }
@@ -1168,12 +1514,15 @@ namespace DailyNote
         {
             Dispatcher.Invoke(new Action(() =>
             {
+                // 从托盘恢复：离开未超过「自动锁定」时长则保持已解锁，超时则已切回锁定占位需重新输密码
+                CheckExpiredOnReturn();
                 if (trayIcon != null) trayIcon.Visible = false;
                 Show();
                 WindowState = WindowState.Normal;
                 Topmost = pinned;
                 Activate();
-                noteBox.Focus();
+                if (AppLockEnabled()) ShowAppLockCover();
+                else noteBox.Focus();
             }));
         }
 
@@ -1187,6 +1536,15 @@ namespace DailyNote
                 pinBtn.Foreground = pinned
                     ? (Brush)Application.Current.Resources["BarText"]
                     : (Brush)Application.Current.Resources["TextMuted"];
+            if (appLockLogo != null)
+            {
+                try
+                {
+                    string logoName = Theme.IsDark(cfg) ? "app_logo_dark.png" : "app_logo.png";
+                    appLockLogo.Source = new BitmapImage(new Uri("pack://application:,,,/" + logoName));
+                }
+                catch { }
+            }
         }
 
         public void PreviewTheme(Store.Settings preview)
@@ -1230,6 +1588,32 @@ namespace DailyNote
         private void NoteBox_ImeStart(object sender, TextCompositionEventArgs e) { imeComposing = true; }
         private void NoteBox_ImeUpdate(object sender, TextCompositionEventArgs e) { imeComposing = true; }
         private void NoteBox_ImeEnd(object sender, TextCompositionEventArgs e) { imeComposing = false; }
+
+        /// <summary>取段落内纯文本第 chars 个字符处的 TextPointer（用于回车拆分后把光标放到新行编号之后）。</summary>
+        private static TextPointer CaretAtParagraphTextLength(Paragraph p, int chars)
+        {
+            if (p == null) return null;
+            if (chars <= 0) return p.ContentStart;
+            int seen = 0;
+            foreach (Inline inl in p.Inlines)
+            {
+                if (inl is Run r)
+                {
+                    string t = r.Text ?? "";
+                    if (seen + t.Length >= chars)
+                    {
+                        TextPointer tp = r.ContentStart.GetPositionAtOffset(chars - seen);
+                        return tp ?? r.ContentEnd;
+                    }
+                    seen += t.Length;
+                }
+                else
+                {
+                    return inl.ContentStart;
+                }
+            }
+            return p.ContentEnd;
+        }
 
         private void NoteBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
@@ -1313,26 +1697,43 @@ namespace DailyNote
             }
             else
             {
-                // 光标在编号行最前面（Home/行首）时：在上方新增一行，原行及后续编号顺延。
-                // 这样「1.甲 / 2.乙」在「1.甲」行首回车 → 「1.（空）/ 2.甲 / 3.乙」，光标停在新行。
+                // 光标在编号行最前面（Home/行首）时：在上方新增一个空白行（无编号），原行不动。
+                // 这样「1.甲 / 2.乙」在「1.甲」行首回车 → 「（空行）/ 1.甲 / 2.乙」，光标停在新空白行。
                 // 否则（行中/行尾回车）维持原行为：在下方插入新行。
-                bool atLineStart = noteBox.CaretPosition.CompareTo(para.ContentStart) <= 0;
+                // 注意：Paragraph.ContentStart 指向段落元素起点而非首个可编辑插入点（偏移差 1），
+                // 不能用 CaretPosition.CompareTo(para.ContentStart) 判断行首——行首时光标也会被判成 false，
+                // 从而走「行中拆分」分支产生 "2.1.原文本"。改为判断光标前是否没有文本。
+                string textBeforeCaret = new TextRange(para.ContentStart, noteBox.CaretPosition).Text;
+                bool atLineStart = string.IsNullOrEmpty(textBeforeCaret);
                 if (atLineStart)
                 {
-                    int len = AutoNumber.LeadingNumberLength(lineText, cfg.number_rules);
-                    string leading = len > 0 ? lineText.Substring(0, len) : "";
-                    Paragraph prev = RichText.InsertParagraphBefore(noteBox.Document, para, leading);
-                    noteBox.CaretPosition = prev.ContentEnd;
+                    // 在编号行最前面（编号之前）回车：在本行上方新增一个空白行（不带编号），
+                    // 本行内容与编号保持不变（与飞牛端一致）。
+                    Paragraph prev = RichText.InsertParagraphBefore(noteBox.Document, para, "");
                     ApplyRenumberAll();
-                    noteBox.CaretPosition = prev.ContentEnd;
+                    noteBox.CaretPosition = CaretAtParagraphTextLength(prev, 0);
                 }
                 else
                 {
-                    Paragraph next = RichText.InsertParagraphAfter(noteBox.Document, para, prefix);
-                    noteBox.CaretPosition = next.ContentEnd;
+                    // 行中/行尾回车：光标后的文字必须移到新行（而不是留在原行、只在下面加空编号行）。
+                    // 例：「1.|文字」→ 原行保留「1. 」，新行「2. 文字」，光标停在新行编号之后。
+                    string afterCaret = new TextRange(noteBox.CaretPosition, para.ContentEnd).Text;
+                    Paragraph next;
+                    if (!string.IsNullOrEmpty(afterCaret))
+                    {
+                        new TextRange(noteBox.CaretPosition, para.ContentEnd).Text = "";
+                        next = RichText.InsertParagraphAfter(noteBox.Document, para, prefix + afterCaret);
+                    }
+                    else
+                    {
+                        next = RichText.InsertParagraphAfter(noteBox.Document, para, prefix);
+                    }
                     // 在列表中间回车插入新行后，后续同规则编号要自动顺延（1,2,3 → 1,2,新,3,4）。
                     // TextChanged 只在删除时重排，插入时不重排，故这里显式调用一次，与 Web 端 RenumberAll 行为一致。
                     ApplyRenumberAll();
+                    string newLineText = new TextRange(next.ContentStart, next.ContentEnd).Text;
+                    int newPrefixLen = AutoNumber.LeadingNumberLength(newLineText, cfg.number_rules);
+                    noteBox.CaretPosition = CaretAtParagraphTextLength(next, Math.Min(newPrefixLen, newLineText.Length));
                 }
             }
             e.Handled = true;
@@ -1521,37 +1922,721 @@ namespace DailyNote
             UpdateUndoButtons();
         }
 
+        // ---------- 单独加密（速记 / 便签）与应用锁 ----------
+        private FlowDocument DocumentFromDecrypted(string html, string text)
+        {
+            if (!string.IsNullOrEmpty(html))
+            {
+                try
+                {
+                    var d = RichText.FromHtml(html);
+                    if (d != null && d.Blocks.Count > 0) return d;
+                }
+                catch { }
+            }
+            var pd = new FlowDocument();
+            RichText.SetPlainText(pd, text ?? "");
+            return pd;
+        }
+
+        private void ShowLockedDocument(string message)
+        {
+            var d = new FlowDocument();
+            d.Blocks.Add(new Paragraph(new Run(message)) { Foreground = (Brush)FindResource("TextMuted"), FontSize = 13 });
+            noteBox.Document = d;
+            lastSavedSig = "";
+        }
+
+        private void UpdateLockButton()
+        {
+            if (lockItemBtn == null) return;
+            bool locked = false, unlocked = false, sticky = false;
+            if (currentStickyId != null)
+            {
+                sticky = true;
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                if (st != null)
+                {
+                    locked = st.locked && !string.IsNullOrEmpty(st.cipher);
+                    unlocked = locked && stickyPasswords.ContainsKey(st.id);
+                }
+            }
+            else
+            {
+                locked = noteLocked;
+                unlocked = noteLocked && noteUnlocked;
+            }
+            lockItemBtn.Content = unlocked ? "🔓" : "🔒";
+            string desc = !locked ? "给当前速记 / 便签单独加密" : (unlocked ? "取消加密（移除密码保护）" : "输入密码解锁");
+            lockItemBtn.ToolTip = (sticky ? "便签：" : "速记：") + desc;
+        }
+
+        private string PromptPassword(string title, string label)
+        {
+            var dlg = new InputDialog(title, label, "", true) { Owner = this };
+            return dlg.ShowDialog() == true ? dlg.InputText : null;
+        }
+
+        private string AskNewPassword(string title)
+        {
+            while (true)
+            {
+                string p1 = PromptPassword(title, "请输入密码（至少 4 位）");
+                if (p1 == null) return null;
+                if (p1.Length < 4) { ShowToast("密码至少需要 4 位"); continue; }
+                string p2 = PromptPassword(title, "请再次输入密码确认");
+                if (p2 == null) return null;
+                if (p1 != p2) { ShowToast("两次输入的密码不一致"); continue; }
+                return p1;
+            }
+        }
+
+        /// <summary>
+        /// 打开单独加密的速记/便签时自动弹出密码框（仅窗口已显示、未被应用锁遮挡、且当前项确实处于未解锁状态时）。
+        /// 用户取消输入则保持锁定占位，仍可再点工具栏的 🔒 解锁。
+        /// </summary>
+        private void AutoPromptUnlockIfLocked()
+        {
+            if (autoUnlockPrompting || !IsVisible || appLockActive) return;
+            if (currentStickyId != null)
+            {
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                if (st == null || !st.locked || string.IsNullOrEmpty(st.cipher)) return;
+                if (stickyPasswords.ContainsKey(st.id)) return;
+                autoUnlockPrompting = true;
+                try { UnlockStickyWithDialog(st); }
+                finally { autoUnlockPrompting = false; }
+                return;
+            }
+            if (noteLocked && !noteUnlocked && !string.IsNullOrEmpty(noteCipher))
+            {
+                autoUnlockPrompting = true;
+                try { UnlockCurrentNote(); }
+                finally { autoUnlockPrompting = false; }
+            }
+        }
+
+        private void UnlockCurrentNote()
+        {
+            while (true)
+            {
+                string pwd = PromptPassword("解锁速记 " + currentKey, "这篇速记已单独加密，请输入密码解锁");
+                if (pwd == null) return;
+                try
+                {
+                    string dh, dt;
+                    DnCrypto.DecryptItem(pwd, noteCipher, out dh, out dt);
+                    loadingFile = true;
+                    noteBox.Document = DocumentFromDecrypted(dh, dt);
+                    loadingFile = false;
+                    noteUnlocked = true; notePassword = pwd;
+                    notePasswords[currentKey] = pwd;
+                    noteLeftAt.Remove(currentKey);
+                    noteBox.IsReadOnly = false;
+                    lastText = RichText.GetText(noteBox.Document);
+                    lastSavedSig = CurrentDocSig();
+                    ResetUndoStack();
+                    UpdateLockButton();
+                    ShowToast("已解锁");
+                    noteBox.Focus();
+                    return;
+                }
+                catch { ShowToast("密码错误，请重试"); }
+            }
+        }
+
+        private void UnlockStickyWithDialog(Store.Sticky st)
+        {
+            while (true)
+            {
+                string pwd = PromptPassword("解锁便签「" + st.name + "」", "该便签已单独加密，请输入密码解锁");
+                if (pwd == null) return;
+                try
+                {
+                    string dh, dt;
+                    DnCrypto.DecryptItem(pwd, st.cipher, out dh, out dt);
+                    stickyPasswords[st.id] = pwd;
+                    stickyLeftAt.Remove(st.id);
+                    loadingFile = true;
+                    noteBox.Document = DocumentFromDecrypted(dh, dt);
+                    loadingFile = false;
+                    noteBox.IsReadOnly = false;
+                    lastText = RichText.GetText(noteBox.Document);
+                    lastSavedSig = CurrentDocSig();
+                    ResetUndoStack();
+                    UpdateLockButton();
+                    if (dateBtn != null) dateBtn.Content = "📌 " + st.name;
+                    ShowToast("已解锁");
+                    noteBox.Focus();
+                    return;
+                }
+                catch { ShowToast("密码错误，请重试"); }
+            }
+        }
+
+        private void LockItemBtn_Click(object sender, RoutedEventArgs e) { ToggleCurrentLock(); }
+
+        private void ToggleCurrentLock()
+        {
+            if (currentStickyId != null)
+            {
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                if (st == null) return;
+                bool isLocked = st.locked && !string.IsNullOrEmpty(st.cipher);
+                string cached;
+                bool unlockedNow = isLocked && stickyPasswords.TryGetValue(st.id, out cached);
+                if (isLocked)
+                {
+                    if (unlockedNow)
+                    {
+                        var confirm = new ConfirmWindow(cfg, "取消加密便签「" + st.name + "」？将移除密码保护，内容以明文保存。") { Owner = this };
+                        if (confirm.ShowDialog() != true) return;
+                        stickyPasswords.Remove(st.id); stickyLeftAt.Remove(st.id);
+                        st.locked = false; st.cipher = "";
+                        st.html = RichText.ToHtml(noteBox.Document);
+                        st.text = RichText.GetText(noteBox.Document);
+                        st.updated = Store.NextUpdated(st.updated);
+                        lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+                        lastSavedSig = CurrentDocSig();
+                        noteBox.IsReadOnly = false;
+                        UpdateLockButton(); RenderStickyList();
+                        ShowToast("已取消加密");
+                    }
+                    else UnlockStickyWithDialog(st);
+                    return;
+                }
+                string np = AskNewPassword("加密便签「" + st.name + "」");
+                if (np == null) return;
+                try
+                {
+                    st.cipher = DnCrypto.EncryptItem(np, RichText.ToHtml(noteBox.Document), RichText.GetText(noteBox.Document));
+                }
+                catch (Exception ex) { ShowToast("加密失败：" + ex.Message); return; }
+                st.locked = true; st.html = ""; st.text = "";
+                st.updated = Store.NextUpdated(st.updated);
+                stickyPasswords[st.id] = np; stickyLeftAt.Remove(st.id);
+                lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+                lastSavedSig = CurrentDocSig();
+                UpdateLockButton(); RenderStickyList();
+                ShowToast("已加密，之后打开需要输入密码");
+                return;
+            }
+            if (string.IsNullOrEmpty(currentKey) || string.IsNullOrEmpty(currentFile)) return;
+            if (noteLocked)
+            {
+                if (noteUnlocked)
+                {
+                    var confirm = new ConfirmWindow(cfg, "取消加密这篇速记？将移除密码保护，内容以明文保存。") { Owner = this };
+                    if (confirm.ShowDialog() != true) return;
+                    noteLocked = false; noteUnlocked = false; notePassword = null; noteCipher = "";
+                    notePasswords.Remove(currentKey); noteLeftAt.Remove(currentKey);
+                    noteBox.IsReadOnly = false;
+                    SaveCurrent();
+                    UpdateLockButton();
+                    ShowToast("已取消加密");
+                }
+                else UnlockCurrentNote();
+                return;
+            }
+            string pwd = AskNewPassword("加密速记 " + currentKey);
+            if (pwd == null) return;
+            try
+            {
+                noteCipher = DnCrypto.EncryptItem(pwd, RichText.ToHtml(noteBox.Document), RichText.GetText(noteBox.Document));
+            }
+            catch (Exception ex) { ShowToast("加密失败：" + ex.Message); return; }
+            noteLocked = true; noteUnlocked = true; notePassword = pwd;
+            notePasswords[currentKey] = pwd; noteLeftAt.Remove(currentKey);
+            Store.SaveLockedDocument(currentFile, noteCipher);
+            lastHxUpdated = Store.HxUpdated(currentFile);
+            lastSavedSig = CurrentDocSig();
+            saveTimer.Stop();
+            UpdateLockButton();
+            ShowToast("已加密，之后打开需要输入密码");
+        }
+
+        private bool AppLockEnabled()
+        {
+            return cfg != null && cfg.app_lock_enabled && !string.IsNullOrEmpty(cfg.app_lock_hash);
+        }
+
+        private void InitAppLockUI()
+        {
+            if (AppLockEnabled())
+            {
+                if (lockAppBtn != null) lockAppBtn.Visibility = Visibility.Visible;
+                ShowAppLockCover();
+            }
+            else
+            {
+                if (lockAppBtn != null) lockAppBtn.Visibility = Visibility.Collapsed;
+                HideAppLockCover();
+            }
+        }
+
+        private void ShowAppLockCover()
+        {
+            appLockActive = true;
+            appLockCover.Visibility = Visibility.Visible;
+            lockPinBox.Password = "";
+            lockErrText.Text = "";
+            Dispatcher.BeginInvoke(new Action(() => { try { lockPinBox.Focus(); } catch { } }), DispatcherPriority.Input);
+        }
+
+        private void HideAppLockCover()
+        {
+            appLockActive = false;
+            appLockCover.Visibility = Visibility.Collapsed;
+        }
+
+        private void LockAppBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (!AppLockEnabled()) return;
+            SaveCurrent();
+            ShowAppLockCover();
+        }
+
+        private void LockPinBox_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                e.Handled = true;
+                TryAppUnlock();
+            }
+        }
+
+        private void LockUnlockBtn_Click(object sender, RoutedEventArgs e) { TryAppUnlock(); }
+
+        private void TryAppUnlock()
+        {
+            if (cfg == null) return;
+            string pin = lockPinBox.Password ?? "";
+            if (pin.Length == 0) { lockErrText.Text = "请输入 PIN 码"; return; }
+            string hash = DnCrypto.Sha256Hex((cfg.app_lock_salt ?? "") + ":" + pin);
+            if (string.Equals(hash, cfg.app_lock_hash, StringComparison.OrdinalIgnoreCase))
+            {
+                HideAppLockCover();
+                noteBox.Focus();
+            }
+            else
+            {
+                lockErrText.Text = "PIN 码不正确";
+                lockPinBox.SelectAll();
+                lockPinBox.Focus();
+            }
+        }
+
         // ---------- 粘贴图片 / 自动超链接 ----------
         private void NoteBox_Pasting(object sender, DataObjectPastingEventArgs e)
         {
-            if (!e.DataObject.GetDataPresent(DataFormats.Bitmap)) return;
+            if (e.DataObject.GetDataPresent(DataFormats.Bitmap))
+            {
+                try
+                {
+                    var bmp = e.DataObject.GetData(DataFormats.Bitmap) as BitmapSource;
+                    if (bmp != null)
+                    {
+                        BitmapImage bi = RichText.BitmapToImage(bmp);
+                        InsertImageAtCaret(bi, bi.PixelWidth, bi.PixelHeight);
+                        e.CancelCommand();
+                        ShowToast("已插入图片");
+                        return;
+                    }
+                }
+                catch { }
+            }
+            // Excel / WPS 多单元格或任意多行文本：按纯文本粘贴（保留制表符分列、换行分行）
             try
             {
-                var bmp = e.DataObject.GetData(DataFormats.Bitmap) as BitmapSource;
-                if (bmp == null) return;
-                BitmapImage bi = RichText.BitmapToImage(bmp);
-                double iw = bi.PixelWidth > 0 ? bi.PixelWidth : 160;
-                double ih = bi.PixelHeight > 0 ? bi.PixelHeight : 80;
-                double scale = Math.Min(1.0, Math.Min(400.0 / iw, 300.0 / ih));
-                var img = new Image
-                {
-                    Source = bi,
-                    Stretch = Stretch.Uniform,
-                    Width = Math.Max(1, iw * scale),
-                    Height = Math.Max(1, ih * scale),
-                    Margin = new Thickness(0, 4, 0, 4)
-                };
-                var container = new InlineUIContainer(img);
-                Paragraph para = noteBox.CaretPosition.Paragraph;
-                if (para != null)
-                {
-                    para.Inlines.Add(container);
-                    noteBox.CaretPosition = para.ContentEnd;
-                }
+                string text = "";
+                if (e.DataObject.GetDataPresent(DataFormats.UnicodeText))
+                    text = e.DataObject.GetData(DataFormats.UnicodeText) as string ?? "";
+                if (string.IsNullOrEmpty(text) && e.DataObject.GetDataPresent(DataFormats.Text))
+                    text = e.DataObject.GetData(DataFormats.Text) as string ?? "";
+                if (string.IsNullOrEmpty(text)) return;
+                string html = "";
+                if (e.DataObject.GetDataPresent(DataFormats.Html))
+                    html = e.DataObject.GetData(DataFormats.Html) as string ?? "";
+                string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+                bool tableLike = System.Text.RegularExpressions.Regex.IsMatch(html ?? "",
+                        @"<table\b|<tr\b|<td\b|<th\b|urn:schemas-microsoft-com:office:excel|ProgId[^""']*Excel",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase) ||
+                    normalized.Contains("\t") || normalized.TrimEnd('\n').Contains("\n");
+                if (!tableLike) return;
                 e.CancelCommand();
-                ShowToast("已插入图片");
+                InsertPlainTextAtCaret(normalized);
+                MarkEdited();
+                ShowToast("已按纯文本粘贴");
             }
             catch { }
+        }
+
+        private static Paragraph MakePlainParagraph(string s)
+        {
+            var p = new Paragraph();
+            p.Inlines.Add(new Run(s ?? ""));
+            return p;
+        }
+
+        /// <summary>把多行纯文本（Excel 多单元格：\t 分列、\n 分行）作为独立段落插入光标处。</summary>
+        private void InsertPlainTextAtCaret(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            try
+            {
+                if (!noteBox.Selection.IsEmpty) noteBox.Selection.Text = "";
+                Paragraph p = noteBox.CaretPosition.Paragraph;
+                if (p == null)
+                {
+                    p = new Paragraph(new Run(""));
+                    if (noteBox.Document.Blocks.LastBlock != null)
+                        noteBox.Document.Blocks.InsertAfter(noteBox.Document.Blocks.LastBlock, p);
+                    else noteBox.Document.Blocks.Add(p);
+                    noteBox.CaretPosition = p.ContentEnd;
+                }
+                bool simple = true;
+                foreach (Inline inl in p.Inlines)
+                    if (!(inl is Run)) { simple = false; break; }
+                var caret = noteBox.CaretPosition;
+                if (!simple)
+                {
+                    // 含图片/音频/链接等富内容段落：退化为单行插入，避免破坏原内容
+                    var tr = new TextRange(caret, caret);
+                    tr.Text = text.Replace("\n", " ");
+                    noteBox.CaretPosition = tr.End;
+                    return;
+                }
+                string full = new TextRange(p.ContentStart, p.ContentEnd).Text ?? "";
+                int rawOff = new TextRange(p.ContentStart, caret).Text.Length;
+                // 段落末尾可能带换行符，去掉后按可见文本定位
+                string visible = full.TrimEnd('\r', '\n');
+                if (rawOff > visible.Length) rawOff = visible.Length;
+                if (rawOff < 0) rawOff = 0;
+                string before = visible.Substring(0, rawOff);
+                string after = visible.Substring(rawOff);
+                string[] lines = text.Split('\n');
+                var created = new List<Paragraph>();
+                if (lines.Length == 1)
+                {
+                    created.Add(MakePlainParagraph(before + lines[0] + after));
+                }
+                else
+                {
+                    created.Add(MakePlainParagraph(before + lines[0]));
+                    for (int i = 1; i < lines.Length - 1; i++) created.Add(MakePlainParagraph(lines[i]));
+                    created.Add(MakePlainParagraph(lines[lines.Length - 1] + after));
+                }
+                foreach (var np in created) noteBox.Document.Blocks.InsertBefore(p, np);
+                noteBox.Document.Blocks.Remove(p);
+                var lastP = created[created.Count - 1];
+                int caretOff = lines.Length == 1 ? (before.Length + lines[0].Length) : lines[lines.Length - 1].Length;
+                try
+                {
+                    var run = lastP.Inlines.FirstInline as Run;
+                    if (run != null)
+                    {
+                        var tp = run.ContentStart.GetPositionAtOffset(caretOff);
+                        noteBox.CaretPosition = tp ?? lastP.ContentEnd;
+                    }
+                    else noteBox.CaretPosition = lastP.ContentEnd;
+                }
+                catch { noteBox.CaretPosition = lastP.ContentEnd; }
+            }
+            catch { }
+        }
+
+        // ---------- 插入图片 ----------
+        private void InsertImageAtCaret(ImageSource source, double iw, double ih)
+        {
+            if (source == null) return;
+            if (iw <= 0) iw = 160;
+            if (ih <= 0) ih = 80;
+            double scale = Math.Min(1.0, Math.Min(400.0 / iw, 300.0 / ih));
+            var img = new Image
+            {
+                Source = source,
+                Stretch = Stretch.Uniform,
+                Width = Math.Max(1, iw * scale),
+                Height = Math.Max(1, ih * scale),
+                Margin = new Thickness(0, 4, 0, 4)
+            };
+            if (!noteBox.Selection.IsEmpty) noteBox.Selection.Text = "";
+            Paragraph para = noteBox.CaretPosition.Paragraph;
+            if (para == null)
+            {
+                para = new Paragraph();
+                if (noteBox.Document.Blocks.LastBlock != null)
+                    noteBox.Document.Blocks.InsertAfter(noteBox.Document.Blocks.LastBlock, para);
+                else noteBox.Document.Blocks.Add(para);
+                noteBox.CaretPosition = para.ContentEnd;
+            }
+            try
+            {
+                var container = new InlineUIContainer(img, noteBox.CaretPosition);
+                noteBox.CaretPosition = container.ElementEnd;
+            }
+            catch
+            {
+                para.Inlines.Add(new InlineUIContainer(img));
+                noteBox.CaretPosition = para.ContentEnd;
+            }
+        }
+
+        // ---------- 插入音频 ----------
+        private void AudioBtn_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "选择音频文件",
+                Filter = "音频文件|*.mp3;*.wav;*.m4a;*.ogg;*.flac;*.aac;*.wma;*.webm;*.opus|所有文件|*.*"
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            if (InsertAudioFileAtCaret(dlg.FileName))
+            {
+                MarkEdited();
+                ShowToast("已插入音频");
+            }
+        }
+
+        private const long DropMaxFileBytes = 20 * 1024 * 1024;
+        private static readonly string[] DropImageExts =
+            { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".ico" };
+        private static readonly string[] DropAudioExts =
+            { ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".wma", ".webm", ".opus" };
+
+        private static bool IsDropImage(string path)
+        {
+            try { return Array.IndexOf(DropImageExts, System.IO.Path.GetExtension(path).ToLowerInvariant()) >= 0; }
+            catch { return false; }
+        }
+
+        private static bool IsDropAudio(string path)
+        {
+            try { return Array.IndexOf(DropAudioExts, System.IO.Path.GetExtension(path).ToLowerInvariant()) >= 0; }
+            catch { return false; }
+        }
+
+        private static string AudioMimeForExt(string ext)
+        {
+            switch (ext)
+            {
+                case ".wav": return "audio/wav";
+                case ".m4a": return "audio/mp4";
+                case ".ogg":
+                case ".opus": return "audio/ogg";
+                case ".flac": return "audio/flac";
+                case ".aac": return "audio/aac";
+                case ".wma": return "audio/x-ms-wma";
+                case ".webm": return "audio/webm";
+                default: return "audio/mpeg";
+            }
+        }
+
+        /// <summary>读取图片文件并插入到当前光标处。返回是否成功。</summary>
+        private bool InsertImageFileAtCaret(string path)
+        {
+            try
+            {
+                var info = new System.IO.FileInfo(path);
+                if (info.Length > DropMaxFileBytes)
+                {
+                    ShowToast("图片文件过大（最大 20MB）：" + info.Name);
+                    return false;
+                }
+                byte[] bytes = System.IO.File.ReadAllBytes(path);
+                var bi = new BitmapImage();
+                using (var ms = new System.IO.MemoryStream(bytes))
+                {
+                    bi.BeginInit();
+                    bi.CacheOption = BitmapCacheOption.OnLoad;
+                    bi.CreateOptions = BitmapCreateOptions.PreservePixelFormat;
+                    bi.StreamSource = ms;
+                    bi.EndInit();
+                }
+                bi.Freeze();
+                InsertImageAtCaret(bi, bi.PixelWidth, bi.PixelHeight);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ShowToast("图片插入失败：" + System.IO.Path.GetFileName(path) + "（" + ex.Message + "）");
+                return false;
+            }
+        }
+
+        /// <summary>读取音频文件（≤20MB）并插入到当前光标处。返回是否成功。</summary>
+        private bool InsertAudioFileAtCaret(string path)
+        {
+            try
+            {
+                var info = new System.IO.FileInfo(path);
+                if (info.Length > DropMaxFileBytes)
+                {
+                    ShowToast("音频文件过大（最大 20MB）：" + info.Name);
+                    return false;
+                }
+                byte[] bytes = System.IO.File.ReadAllBytes(path);
+                string ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+                string dataUri = "data:" + AudioMimeForExt(ext) + ";base64," + Convert.ToBase64String(bytes);
+                InsertAudioAtCaret(dataUri, System.IO.Path.GetFileName(path));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ShowToast("插入音频失败：" + ex.Message);
+                return false;
+            }
+        }
+
+        private void InsertAudioAtCaret(string dataUri, string name)
+        {
+            var bar = new AudioBar(dataUri, name);
+            Paragraph para = noteBox.CaretPosition.Paragraph;
+            if (para == null)
+            {
+                para = new Paragraph();
+                if (noteBox.Document.Blocks.LastBlock != null)
+                    noteBox.Document.Blocks.InsertAfter(noteBox.Document.Blocks.LastBlock, para);
+                else noteBox.Document.Blocks.Add(para);
+                noteBox.CaretPosition = para.ContentEnd;
+            }
+            if (!noteBox.Selection.IsEmpty) noteBox.Selection.Text = "";
+            var container = new InlineUIContainer(bar, noteBox.CaretPosition);
+            bar.BindContainer(container);
+            noteBox.CaretPosition = container.ElementEnd;
+        }
+
+        // ---------- 拖拽图片 / 音频文件进入速记、便签 ----------
+        /// <summary>当前正在显示的是否为锁定占位（加密速记 / 便签未解锁）。</summary>
+        private bool IsCurrentViewLocked()
+        {
+            if (currentStickyId != null)
+            {
+                var st = stickies.FirstOrDefault(x => x.id == currentStickyId);
+                return st != null && st.locked && !string.IsNullOrEmpty(st.cipher) && !stickyPasswords.ContainsKey(st.id);
+            }
+            return noteLocked && !noteUnlocked;
+        }
+
+        private void Main_PreviewDragOver(object sender, DragEventArgs e)
+        {
+            try
+            {
+                if (e.Data == null) return;
+                if (appLockActive || noteBox.IsReadOnly || IsCurrentViewLocked())
+                {
+                    e.Effects = DragDropEffects.None;
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    bool any = false;
+                    if (files != null)
+                    {
+                        foreach (var f in files)
+                        {
+                            if (!string.IsNullOrEmpty(f) && System.IO.File.Exists(f) && (IsDropImage(f) || IsDropAudio(f)))
+                            {
+                                any = true;
+                                break;
+                            }
+                        }
+                    }
+                    e.Effects = any ? DragDropEffects.Copy : DragDropEffects.None;
+                    e.Handled = true;
+                    return;
+                }
+                // 浏览器 / 聊天工具等拖出的位图（无文件路径时）
+                if (e.Data.GetDataPresent(DataFormats.Bitmap))
+                {
+                    e.Effects = DragDropEffects.Copy;
+                    e.Handled = true;
+                }
+            }
+            catch { }
+        }
+
+        private void Main_PreviewDrop(object sender, DragEventArgs e)
+        {
+            try
+            {
+                if (e.Data == null) return;
+                string[] files = null;
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                    files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                bool hasFiles = files != null && files.Length > 0;
+                bool hasBitmap = !hasFiles && e.Data.GetDataPresent(DataFormats.Bitmap);
+                if (!hasFiles && !hasBitmap) return;
+                e.Handled = true;
+                if (appLockActive || noteBox.IsReadOnly || IsCurrentViewLocked())
+                {
+                    ShowToast("当前内容已锁定，解锁后再插入");
+                    return;
+                }
+                // 拖到编辑区内时，把插入点定在鼠标停留的位置（拖到侧栏等其它区域则插在当前光标处）
+                try
+                {
+                    Point pt = e.GetPosition(noteBox);
+                    if (pt.X >= 0 && pt.Y >= 0 && pt.X <= noteBox.ActualWidth && pt.Y <= noteBox.ActualHeight)
+                    {
+                        TextPointer tp = noteBox.GetPositionFromPoint(pt, true);
+                        if (tp != null)
+                        {
+                            noteBox.Selection.Select(tp, tp);
+                            noteBox.CaretPosition = tp;
+                        }
+                    }
+                }
+                catch { }
+
+                int imgCount = 0, audioCount = 0, skipped = 0;
+                if (hasFiles)
+                {
+                    foreach (var path in files)
+                    {
+                        if (string.IsNullOrEmpty(path)) continue;
+                        if (!System.IO.File.Exists(path)) { skipped++; continue; }
+                        if (IsDropImage(path))
+                        {
+                            if (InsertImageFileAtCaret(path)) imgCount++; else skipped++;
+                        }
+                        else if (IsDropAudio(path))
+                        {
+                            if (InsertAudioFileAtCaret(path)) audioCount++; else skipped++;
+                        }
+                        else skipped++;
+                    }
+                }
+                else if (hasBitmap)
+                {
+                    var bmp = e.Data.GetData(DataFormats.Bitmap) as BitmapSource;
+                    if (bmp != null)
+                    {
+                        BitmapImage bi = RichText.BitmapToImage(bmp);
+                        InsertImageAtCaret(bi, bi.PixelWidth, bi.PixelHeight);
+                        imgCount++;
+                    }
+                }
+
+                if (imgCount + audioCount == 0)
+                {
+                    ShowToast("只支持拖入图片或音频文件（单个最大 20MB）");
+                    return;
+                }
+                MarkEdited();
+                string msg;
+                if (imgCount > 0 && audioCount > 0) msg = "已插入 " + imgCount + " 张图片、" + audioCount + " 个音频";
+                else if (imgCount > 0) msg = "已插入 " + imgCount + " 张图片";
+                else msg = "已插入 " + audioCount + " 个音频";
+                if (skipped > 0) msg += "，忽略 " + skipped + " 个不支持的文件";
+                ShowToast(msg);
+            }
+            catch (Exception ex)
+            {
+                ShowToast("拖入失败：" + ex.Message);
+            }
         }
 
         private void AutoLinkWholeDocument()
@@ -1643,6 +2728,7 @@ namespace DailyNote
         private void OpenSettings(bool about)
         {
             string oldFolder = Store.GetDataFolder(cfg);
+            string oldKeySig = Store.KeyVerifier(cfg.sync_key ?? "") + "|" + Store.CreatorFolderName(cfg.sync_creator ?? "");
             var dlg = new SettingsWindow(cfg);
             dlg.Owner = this;
             if (about) dlg.ShowAboutPage();
@@ -1650,15 +2736,38 @@ namespace DailyNote
             {
                 string oldRule = RuleSignature(cfg);
                 cfg = dlg.Result;
+                Store.ActiveSettings = cfg;
                 Store.Save(cfg);
                 ApplyTheme();
                 ApplyDefaultFont();
-                if (Store.GetDataFolder(cfg) != oldFolder) OpenToday(true);
+                if (lockAppBtn != null)
+                    lockAppBtn.Visibility = AppLockEnabled() ? Visibility.Visible : Visibility.Collapsed;
+                if (!AppLockEnabled() && appLockActive) HideAppLockCover();
+                string newKeySig = Store.KeyVerifier(cfg.sync_key ?? "") + "|" + Store.CreatorFolderName(cfg.sync_creator ?? "");
+                bool keyChanged = oldKeySig != newKeySig;
+                if (keyChanged)
+                {
+                    // 访问密钥/同步账号变化：重新加载便签与速记（只显示密钥一致的条目）
+                    stickies = Store.LoadStickies(cfg);
+                    lastStickiesUpdated = Store.StickiesUpdated(cfg);
+                    currentStickyId = null;
+                }
+                if (Store.GetDataFolder(cfg) != oldFolder || keyChanged) OpenToday(true);
                 if (RuleSignature(cfg) != oldRule && !string.IsNullOrEmpty(RichText.GetText(noteBox.Document)))
                 {
                     ApplyRenumberAll();
                     SaveCurrent();
                 }
+            }
+            if (dlg.DataImported && Store.GetDataFolder(cfg) == oldFolder)
+            {
+                stickies = Store.LoadStickies(cfg);
+                lastStickiesUpdated = Store.StickiesUpdated(cfg);
+                if (currentStickyId != null) OpenSticky(currentStickyId, true);
+                else if (!string.IsNullOrEmpty(currentKey)) OpenNote(currentKey, false, true);
+                RenderStickyList();
+                RenderDateList();
+                ShowToast("备份导入完成");
             }
         }
 
@@ -1741,6 +2850,16 @@ namespace DailyNote
             bool maximized = WindowState == WindowState.Maximized;
             if (maxGlyph != null) maxGlyph.Visibility = maximized ? Visibility.Collapsed : Visibility.Visible;
             if (restoreGlyph != null) restoreGlyph.Visibility = maximized ? Visibility.Visible : Visibility.Collapsed;
+            // 最小化视作离开当前速记/便签；恢复时超过自动锁定时长则回到锁定占位
+            if (WindowState == WindowState.Minimized)
+            {
+                SaveCurrent();
+                MarkCurrentLeft();
+            }
+            else
+            {
+                CheckExpiredOnReturn();
+            }
         }
 
         private void CloseBtn_Click(object sender, RoutedEventArgs e)

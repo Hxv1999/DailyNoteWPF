@@ -21,16 +21,34 @@
     confirmCb: null,
     // 便签模式：currentStickyId 非空时编辑区显示便签内容，否则显示某天笔记
     currentStickyId: null,
+    rememberedStickyId: '',
+    stickyView: 'list',
     stickies: [],
     lastStickiesUpdated: '',
     calMonth: null,
+    // 单独加密状态
+    noteLocked: false,
+    noteUnlocked: false,
+    notePassword: null,
+    notePasswords: {},
+    stickyPasswords: {},
+    // 离开某篇速记/便签（或页面切到后台）的时刻：超过「离开后自动锁定」时长后清除口令缓存
+    noteLeftAt: {},
+    stickyLeftAt: {},
+    settingsGroup: null,
+    appLocked: false,
+    promptCb: null,
+    promptValidate: null,
+    activeAudio: null,
     // 手机端底部导航当前页：notes / dates / stickies
     mtab: 'notes',
     // 自定义撤销栈：contenteditable 的原生 undo 会被 renumberEditor/自动链接的 DOM 改写破坏
     undoStack: [],
     undoPos: -1,
     undoTimer: null,
-    applyingUndo: false
+    applyingUndo: false,
+    // 最近一次加载/保存的编辑器内容签名（加密态 + HTML + 文本），未变化时自动保存跳过
+    savedSig: ''
   };
 
   var PAPER_COLORS = {
@@ -103,12 +121,218 @@
   function escapeHtml(s) {
     return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   }
+  // 本地时间 ISO（yyyy-MM-ddTHH:mm:ss，与 Windows 端一致）：原先用 toISOString 得到 UTC，
+  // 会让卡片时间差 8 小时、且和 Windows 写入的时间戳没法比较新旧。
+  function localIso(d) {
+    d = d || new Date();
+    function p(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
   function isDark() {
     var m = state.settings ? state.settings.theme : 'light';
     if (m === 'system') return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     return m === 'dark';
   }
   function rules() { return state.settings ? state.settings.rules : AN.DEFAULT_RULES(); }
+
+  // ---------- 通用中文输入 / 密码弹窗 ----------
+  function askPrompt(opts, cb) {
+    opts = opts || {};
+    $('promptTitle').textContent = opts.title || '输入';
+    $('promptLabel').textContent = opts.label || '';
+    $('promptInput').type = opts.password ? 'password' : 'text';
+    $('promptInput').value = opts.value || '';
+    $('promptInput').placeholder = opts.placeholder || '';
+    $('promptInput').setAttribute('autocomplete', opts.password ? 'new-password' : 'off');
+    $('promptOk').textContent = opts.okText || '确定';
+    $('promptCancel').textContent = opts.cancelText || '取消';
+    $('promptErr').textContent = '';
+    state.promptCb = cb || null;
+    state.promptValidate = opts.validate || null;
+    $('promptPanel').style.display = 'flex';
+    setTimeout(function () { try { $('promptInput').focus(); $('promptInput').select(); } catch (e) { } }, 30);
+  }
+  function closePrompt(value) {
+    $('promptPanel').style.display = 'none';
+    var cb = state.promptCb;
+    state.promptCb = null;
+    state.promptValidate = null;
+    if (cb) cb(value);
+  }
+  function submitPrompt() {
+    var v = $('promptInput').value;
+    if (state.promptValidate) {
+      var err = state.promptValidate(v);
+      if (err) { $('promptErr').textContent = err; return; }
+    }
+    closePrompt(v);
+  }
+  function askNewPassword(title, cb) {
+    askPrompt({ title: title, label: '请输入密码（至少 4 位）', password: true, placeholder: '输入密码' }, function (p1) {
+      if (p1 === null) { cb(null); return; }
+      if (!p1 || p1.length < 4) { toast('密码至少需要 4 位'); cb(null); return; }
+      askPrompt({ title: title, label: '请再次输入密码确认', password: true, placeholder: '再次输入密码',
+        validate: function (p2) { return p2 !== p1 ? '两次输入的密码不一致' : ''; } }, function (p2) {
+          cb(p2 === null ? null : p1);
+        });
+    });
+  }
+  function askPassword(title, label, cb) {
+    askPrompt({ title: title, label: label || '请输入密码解锁', password: true, placeholder: '输入密码' }, function (v) {
+      cb(v === null ? null : v);
+    });
+  }
+  // ---------- 单独加密（与 Windows 端 DNENC1 格式互通） ----------
+  function encryptItem(password, html, text) {
+    return window.DNCrypto.encryptText(password, JSON.stringify({ html: html || '', text: text || '' }));
+  }
+  function decryptItem(password, cipher) {
+    var raw = window.DNCrypto.decryptText(password, cipher);
+    var obj = JSON.parse(raw);
+    return { html: obj.html || '', text: obj.text || '' };
+  }
+  // ---------- 离开后自动锁定（设置项 autolock_minutes，最小 1 分钟，默认 5 分钟） ----------
+  function autoLockMs() {
+    var m = state.settings ? parseInt(state.settings.autolock_minutes, 10) : 5;
+    if (!m || m < 1) m = 5;
+    return m * 60000;
+  }
+  function relockNoteView() {
+    if (!state.current) return;
+    state.noteLocked = true;
+    state.noteUnlocked = false;
+    state.notePassword = null;
+    delete state.notePasswords[state.current];
+    delete state.noteLeftAt[state.current];
+    state.dirty = false;
+    setEditorLocked('🔒 这篇速记已单独加密，点击右上角「🔒 解锁」输入密码查看');
+    $('charCount').textContent = '已加密';
+    updateLockBtn();
+  }
+  function relockStickyView() {
+    var st = currentSticky();
+    if (!st) return;
+    delete state.stickyPasswords[st.id];
+    delete state.stickyLeftAt[st.id];
+    showLockedSticky(st);
+  }
+  // 清理已离开超过自动锁定时长的口令缓存；若当前正在显示该加密项则切回锁定占位
+  function pruneItemPasswords() {
+    var now = Date.now(), ttl = autoLockMs();
+    Object.keys(state.noteLeftAt).forEach(function (k) {
+      if (now - state.noteLeftAt[k] >= ttl) {
+        delete state.noteLeftAt[k];
+        delete state.notePasswords[k];
+        if (!state.currentStickyId && state.current === k && state.noteUnlocked) relockNoteView();
+      }
+    });
+    Object.keys(state.stickyLeftAt).forEach(function (k) {
+      if (now - state.stickyLeftAt[k] >= ttl) {
+        delete state.stickyLeftAt[k];
+        delete state.stickyPasswords[k];
+        if (state.currentStickyId === k) relockStickyView();
+      }
+    });
+  }
+  // 记录「离开」当前已解锁的速记/便签（切换内容、切到后台、页面隐藏时调用）
+  function markCurrentLeft() {
+    var now = Date.now();
+    if (state.currentStickyId) {
+      if (state.stickyPasswords[state.currentStickyId] && !state.stickyLeftAt[state.currentStickyId])
+        state.stickyLeftAt[state.currentStickyId] = now;
+    } else if (state.current) {
+      if (state.notePasswords[state.current] && !state.noteLeftAt[state.current])
+        state.noteLeftAt[state.current] = now;
+    }
+    pruneItemPasswords();
+  }
+  // 从后台回到页面：未超时则恢复活动状态（免密），超时则保持锁定占位
+  function resumeFromAway() {
+    var now = Date.now(), ttl = autoLockMs();
+    pruneItemPasswords();
+    if (state.currentStickyId) {
+      var left = state.stickyLeftAt[state.currentStickyId];
+      if (left && now - left >= ttl) { relockStickyView(); }
+      else if (left) delete state.stickyLeftAt[state.currentStickyId];
+    } else if (state.current) {
+      var left2 = state.noteLeftAt[state.current];
+      if (left2 && now - left2 >= ttl) { if (state.noteUnlocked) relockNoteView(); }
+      else if (left2) delete state.noteLeftAt[state.current];
+    }
+  }
+  function setEditorLocked(htmlMsg) {
+    var ed = $('editor');
+    ed.innerHTML = '<p class="locked-placeholder">' + escapeHtml(htmlMsg) + '</p>';
+    ed.setAttribute('contenteditable', 'false');
+    state.savedSig = '';
+    if ($('saveState')) $('saveState').textContent = '已加密';
+    updateLockBtn();
+  }
+  function setEditorEditable() {
+    $('editor').setAttribute('contenteditable', 'true');
+  }
+  function updateLockBtn() {
+    var btn = $('noteLockBtn');
+    if (!btn) return;
+    var isSticky = !!state.currentStickyId;
+    var locked = false, unlocked = false;
+    if (isSticky) {
+      var st = null;
+      state.stickies.forEach(function (x) { if (x.id === state.currentStickyId) st = x; });
+      locked = !!(st && st.locked);
+      unlocked = !!(st && state.stickyPasswords[st.id]);
+    } else {
+      locked = !!state.noteLocked;
+      unlocked = !!state.noteUnlocked;
+    }
+    if (!locked) btn.textContent = '🔒 加密';
+    else if (unlocked) btn.textContent = '🔓 取消加密';
+    else btn.textContent = '🔒 解锁';
+    btn.title = !locked ? '给当前内容单独加密' : (unlocked ? '移除加密' : '输入密码解锁');
+  }
+  // ---------- 应用锁遮罩 ----------
+  function showAppLock() {
+    state.appLocked = true;
+    $('appLockOverlay').style.display = 'flex';
+    $('appLockInput').value = '';
+    $('appLockErr').textContent = '';
+    var dark = isDark();
+    $('appLockLogo').src = dark ? 'favicon_dark.png' : 'favicon.png';
+    setTimeout(function () { try { $('appLockInput').focus(); } catch (e) { } }, 50);
+  }
+  function hideAppLock() {
+    state.appLocked = false;
+    $('appLockOverlay').style.display = 'none';
+  }
+  function tryAppUnlock() {
+    var s = state.settings || {};
+    var pin = $('appLockInput').value;
+    if (!pin) { $('appLockErr').textContent = '请输入 PIN 码'; return; }
+    var hash = window.DNCrypto.sha256Hex((s.app_lock_salt || '') + ':' + pin);
+    if (hash === s.app_lock_hash) { hideAppLock(); }
+    else { $('appLockErr').textContent = 'PIN 码不正确'; $('appLockInput').select(); }
+  }
+  function setAppPinFlow() {
+    askPrompt({ title: '设置应用锁 PIN', label: '请输入 4-8 位数字 PIN 码', password: true, placeholder: 'PIN 码',
+      validate: function (v) { return /^\d{4,8}$/.test(v) ? '' : 'PIN 码需为 4-8 位数字'; } }, function (p1) {
+        if (p1 === null) return;
+        askPrompt({ title: '确认 PIN 码', label: '请再次输入 PIN 码', password: true, placeholder: '再次输入 PIN 码',
+          validate: function (v) { return v !== p1 ? '两次输入的 PIN 不一致' : ''; } }, function (p2) {
+            if (p2 === null) return;
+            var salt = window.DNCrypto.sha256Hex(String(Date.now()) + Math.random()).slice(0, 16);
+            state.settings.app_lock_salt = salt;
+            state.settings.app_lock_hash = window.DNCrypto.sha256Hex(salt + ':' + p1);
+            state.settings.app_lock_enabled = true;
+            post('/api/settings', state.settings).then(function () {
+              applyTheme();
+              // 设置好 PIN 立即关闭设置页并弹出锁屏界面，不用手动关设置
+              closeSettings(true);
+              showAppLock();
+              toast('PIN 码已设置，应用已锁定');
+            });
+          });
+      });
+  }
 
   // ---------- 主题 ----------
   // 桌面端写入的 HTML 会为每段文字带内联 color:#1F2D3D；深色纸张下会变成深字深底。
@@ -147,6 +371,14 @@
   function setEditorHtml(html) {
     $('editor').innerHTML = html || '';
     normalizeEditorInk();
+    renderAllAudioBars();
+  }
+  // 保存/撤销快照用：音频条只保留带 data-src/data-name 的空 span，去掉播放按钮/滑块等界面元素，
+  // 这样 Windows 端解析 HTML 时更干净，两端互换也不会把 UI 当正文存进去。
+  function cleanEditorHtml() {
+    var clone = $('editor').cloneNode(true);
+    Array.prototype.forEach.call(clone.querySelectorAll('.dn-audio'), function (el) { el.innerHTML = ''; });
+    return clone.innerHTML;
   }
   function applyTheme() {
     var dark = isDark();
@@ -174,6 +406,18 @@
     document.querySelectorAll('#iconSeg button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-v') === iconStyle);
     });
+    var stStyle = (state.settings && state.settings.sticky_style) || 'list';
+    document.querySelectorAll('#stickyStyleSeg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-v') === stStyle);
+    });
+    var lockOn = !!(state.settings && state.settings.app_lock_enabled && state.settings.app_lock_hash);
+    document.querySelectorAll('#lockSeg button').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-v') === (lockOn ? 'on' : 'off'));
+    });
+    var lockNow = $('lockNowBtn');
+    if (lockNow) lockNow.style.display = lockOn ? '' : 'none';
+    var lockLogo = $('appLockLogo');
+    if (lockLogo) lockLogo.src = dark ? 'favicon_dark.png' : 'favicon.png';
     var sel = $('paperColor');
     if (sel) sel.value = pc;
     // 默认字体：只作用于编辑器基础字体，正文里显式设置过字体的 span 不受影响
@@ -319,12 +563,16 @@
     var list = $('stickyList');
     if (!list) return;
     list.innerHTML = '';
+    // 卡片风格仅在手机端（窄屏）生效；电脑宽屏始终保持原有经典列表风格
+    var card = isNarrow() && !!(state.settings && state.settings.sticky_style === 'card');
+    list.className = 'sticky-list' + (card ? ' card-style' : '');
     if ($('stickyCount')) $('stickyCount').textContent = state.stickies.length;
-    state.stickies.forEach(function (st) {
+    state.stickies.forEach(function (st, idx) {
       var item = document.createElement('div');
-      item.className = 'sticky-item' + (st.id === state.currentStickyId ? ' active' : '');
+      item.className = 'sticky-item' + (st.id === state.currentStickyId ? ' active' : '') + (card ? ' card-item sc-' + (idx % 6) : '');
       var name = document.createElement('span');
-      name.textContent = '📌 ' + st.name;
+      name.className = 'st-name';
+      name.textContent = (st.locked ? '🔒 ' : '📌 ') + st.name;
       var ops = document.createElement('span');
       ops.className = 'st-ops';
       var rn = document.createElement('span'); rn.textContent = '✎'; rn.title = '重命名';
@@ -332,62 +580,151 @@
       rn.addEventListener('click', function (e) { e.stopPropagation(); renameSticky(st); });
       del.addEventListener('click', function (e) { e.stopPropagation(); deleteSticky(st); });
       ops.appendChild(rn); ops.appendChild(del);
-      item.appendChild(name); item.appendChild(ops);
+      if (card) {
+        var preview = document.createElement('div');
+        preview.className = 'st-preview';
+        // 卡片里保留原文换行（不再把多行挤成一行），配合 CSS 的 white-space:pre-wrap 按行显示
+        preview.textContent = st.locked ? '🔒 已加密，点击解锁查看' : ((st.text || '').trim() || '点击开始记录…');
+        var time = document.createElement('div');
+        time.className = 'st-time';
+        time.textContent = (st.updated || '').replace('T', ' ').substring(5, 16);
+        item.appendChild(name); item.appendChild(preview); item.appendChild(time); item.appendChild(ops);
+      } else {
+        item.appendChild(name); item.appendChild(ops);
+      }
       item.addEventListener('click', function () { openSticky(st.id); });
       list.appendChild(item);
     });
   }
 
-  function openSticky(id) {
-    if (state.dirty) saveNow();
-    var st = null;
-    state.stickies.forEach(function (x) { if (x.id === id) st = x; });
-    if (!st) return;
-    state.currentStickyId = id;
-    setEditorHtml(st.html || '');
-    $('curDate').textContent = '📌 ' + st.name;
+  function finishOpenStickyUI(st, html, pwd) {
+    state.currentStickyId = st.id;
+    state.rememberedStickyId = st.id;
+    state.stickyView = 'edit';
+    if (pwd) state.stickyPasswords[st.id] = pwd;
+    delete state.stickyLeftAt[st.id];
+    setEditorEditable();
+    setEditorHtml(html || '');
+    $('curDate').textContent = (st.locked ? '🔒 ' : '📌 ') + st.name;
     state.dirty = false;
     state.lastUpdated = st.updated || '';
-    resetUndoStack(); updateCounts(); setSaveState('已保存');
+    resetUndoStack(); updateCounts(); setSaveState(st.locked ? '已加密' : '已保存');
+    state.savedSig = sigOf(cleanEditorHtml(), editorPlainText(), !!st.locked);
+    updateLockBtn();
     renderStickyList(); renderDates();
-    // 打开便签后在编辑区查看，但底部导航仍停留在「便签」页
     if (isNarrow()) { haptic(8); setMobileTab('sticky-edit'); }
   }
 
+  function showLockedSticky(st) {
+    state.currentStickyId = st.id;
+    state.rememberedStickyId = st.id;
+    state.stickyView = 'edit';
+    state.dirty = false;
+    setEditorLocked('🔒 便签「' + st.name + '」已单独加密，点击右上角「🔒 解锁」输入密码查看');
+    $('curDate').textContent = '🔒 ' + st.name;
+    updateCounts();
+    renderStickyList(); renderDates();
+    if (isNarrow()) { haptic(8); setMobileTab('sticky-edit'); }
+  }
+
+  function unlockStickyAndOpen(st) {
+    var fromDetail = (state.mtab === 'sticky-edit');
+    askPassword('解锁便签「' + st.name + '」', '该便签已单独加密，请输入密码解锁', function (pwd) {
+      if (pwd === null) {
+        // 手机端从便签列表点开加密便签后直接关闭/取消密码框：留在列表页，不进入便签详情
+        if (isNarrow() && !fromDetail) {
+          state.stickyView = 'list';
+          if (state.rememberedStickyId === st.id && state.currentStickyId !== st.id) state.rememberedStickyId = '';
+          renderStickyList();
+          return;
+        }
+        showLockedSticky(st);
+        return;
+      }
+      try {
+        var d = decryptItem(pwd, st.cipher || '');
+        finishOpenStickyUI(st, d.html, pwd);
+      } catch (e) {
+        toast('密码错误，请重试');
+        unlockStickyAndOpen(st);
+      }
+    });
+  }
+
+  function openSticky(id) {
+    var st = null;
+    state.stickies.forEach(function (x) { if (x.id === id) st = x; });
+    if (!st) return;
+    if (state.currentStickyId === id && state.mtab === 'sticky-edit' && !state.appLocked) {
+      if (st.locked && !state.stickyPasswords[id]) { /* 保持锁定占位 */ }
+      return;
+    }
+    if (state.dirty) saveNow();
+    markCurrentLeft();
+    if (st.locked && st.cipher) {
+      var cached = state.stickyPasswords[st.id];
+      if (cached) {
+        var leftAt = state.stickyLeftAt[st.id];
+        if (leftAt && Date.now() - leftAt >= autoLockMs()) {
+          // 离开超过自动锁定时长：缓存口令作废，需重新输入密码
+          delete state.stickyPasswords[st.id]; delete state.stickyLeftAt[st.id]; cached = null;
+        } else {
+          delete state.stickyLeftAt[st.id]; // 回到该便签，恢复活动状态
+        }
+      }
+      if (cached) {
+        try { var d = decryptItem(cached, st.cipher); finishOpenStickyUI(st, d.html, null); return; }
+        catch (e) { delete state.stickyPasswords[st.id]; }
+      }
+      unlockStickyAndOpen(st);
+      return;
+    }
+    finishOpenStickyUI(st, st.html || '', null);
+  }
+
   function newSticky() {
-    var name = prompt('便签名称：', '未命名便签');
-    if (name === null) return;
-    name = name.trim() || '未命名便签';
-    var st = {
-      id: 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
-      name: name, html: '', text: '', updated: new Date().toISOString().slice(0, 19)
-    };
-    state.stickies.push(st);
-    post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
-      if (r && r.updated) state.lastStickiesUpdated = r.updated;
-      openSticky(st.id);
+    askPrompt({ title: '新建便签', label: '便签名称：', value: '未命名便签', placeholder: '输入便签名称' }, function (name) {
+      if (name === null) return;
+      name = (name || '').trim() || '未命名便签';
+      var st = {
+        id: 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+        name: name, html: '', text: '', updated: localIso()
+      };
+      state.stickies.push(st);
+      post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
+        if (r && r.updated) state.lastStickiesUpdated = r.updated;
+        openSticky(st.id);
+      });
     });
   }
 
   function renameSticky(st) {
-    var name = prompt('重命名便签：', st.name);
-    if (name === null) return;
-    st.name = name.trim() || st.name;
-    st.updated = new Date().toISOString().slice(0, 19);
-    post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
-      if (r && r.updated) state.lastStickiesUpdated = r.updated;
-      renderStickyList();
-      if (st.id === state.currentStickyId) $('curDate').textContent = '📌 ' + st.name;
+    askPrompt({ title: '重命名便签', label: '便签名称：', value: st.name, placeholder: '输入便签名称' }, function (name) {
+      if (name === null) return;
+      st.name = (name || '').trim() || st.name;
+      st.updated = localIso();
+      post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
+        if (r && r.updated) state.lastStickiesUpdated = r.updated;
+        renderStickyList();
+        if (st.id === state.currentStickyId) $('curDate').textContent = (st.locked ? '🔒 ' : '📌 ') + st.name;
+      });
     });
   }
 
   function deleteSticky(st) {
-    if (!confirm('确定删除便签「' + st.name + '」吗？此操作不可撤销。')) return;
-    state.stickies = state.stickies.filter(function (x) { return x.id !== st.id; });
-    post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
-      if (r && r.updated) state.lastStickiesUpdated = r.updated;
-      if (st.id === state.currentStickyId) { state.currentStickyId = null; switchDate(todayStr()); }
-      renderStickyList();
+    confirm('确定删除便签「' + st.name + '」吗？此操作不可撤销。', function () {
+      state.stickies = state.stickies.filter(function (x) { return x.id !== st.id; });
+      delete state.stickyPasswords[st.id];
+      delete state.stickyLeftAt[st.id];
+      post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
+        if (r && r.updated) state.lastStickiesUpdated = r.updated;
+        if (st.id === state.currentStickyId) {
+          state.currentStickyId = null;
+          if (state.rememberedStickyId === st.id) { state.rememberedStickyId = ''; state.stickyView = 'list'; }
+          switchDate(todayStr());
+        }
+        renderStickyList();
+      });
     });
   }
 
@@ -432,19 +769,85 @@
     });
   }
 
+  function applyNoteContent(date, html, locked, pwd, updated) {
+    if (state.current !== date) return;
+    setEditorEditable();
+    setEditorHtml(html || '');
+    state.dirty = false;
+    state.lastUpdated = updated || '';
+    state.noteLocked = !!locked;
+    state.noteUnlocked = !!locked;
+    state.notePassword = pwd || null;
+    delete state.noteLeftAt[date];
+    resetUndoStack();
+    updateCounts();
+    setSaveState(locked ? '已加密' : '已保存');
+    state.savedSig = sigOf(cleanEditorHtml(), editorPlainText(), !!locked);
+    updateLockBtn();
+  }
+
+  function showLockedNote(date, info) {
+    if (state.current !== date) return;
+    state.noteLocked = true;
+    state.noteUnlocked = false;
+    state.notePassword = null;
+    state.lastUpdated = info.updated || '';
+    state.dirty = false;
+    setEditorLocked('🔒 这篇速记已单独加密，点击右上角「🔒 解锁」输入密码查看');
+    $('charCount').textContent = '已加密';
+    updateLockBtn();
+  }
+
+  function unlockNoteLoop(date, info) {
+    askPassword('解锁速记 ' + date, '这篇速记已单独加密，请输入密码解锁', function (pwd) {
+      if (state.current !== date) return;
+      if (pwd === null) { showLockedNote(date, info); return; }
+      try {
+        var d = decryptItem(pwd, info.cipher || '');
+        state.notePasswords[date] = pwd;
+        delete state.noteLeftAt[date];
+        applyNoteContent(date, d.html, true, pwd, info.updated);
+      } catch (e) {
+        toast('密码错误，请重试');
+        unlockNoteLoop(date, info);
+      }
+    });
+  }
+
   function switchDate(date) {
     if (state.dirty) saveNow();
+    markCurrentLeft();
     state.currentStickyId = null;   // 切回按日期模式
     state.current = date;
     $('curDate').textContent = date + (date === todayStr() ? '（今天）' : '');
     renderDates();
+    updateLockBtn();
     api('/api/note?date=' + encodeURIComponent(date)).then(function (r) {
-      setEditorHtml(r.html || '');
-      state.dirty = false;
-      state.lastUpdated = r.updated || '';
-      resetUndoStack();
-      updateCounts();
-      setSaveState('已保存');
+      if (state.current !== date) return;
+      if (r.locked) {
+        $('curDate').textContent = '🔒 ' + date + (date === todayStr() ? '（今天）' : '');
+        var cached = state.notePasswords[date];
+        if (cached) {
+          var leftAt = state.noteLeftAt[date];
+          if (leftAt && Date.now() - leftAt >= autoLockMs()) {
+            delete state.notePasswords[date]; delete state.noteLeftAt[date]; cached = null;
+          } else {
+            delete state.noteLeftAt[date];
+          }
+        }
+        if (cached) {
+          try {
+            var d = decryptItem(cached, r.cipher || '');
+            applyNoteContent(date, d.html, true, cached, r.updated);
+            return;
+          } catch (e) { delete state.notePasswords[date]; }
+        }
+        unlockNoteLoop(date, r);
+        return;
+      }
+      delete state.notePasswords[date];
+      delete state.noteLeftAt[date];
+      applyNoteContent(date, r.html || '', false, null, r.updated);
     });
   }
 
@@ -476,6 +879,7 @@
     }).catch(function () { });
 
     if (state.dirty || state.composing || state.applyingRemote) return;
+    var curStickyId = state.currentStickyId;
     // 便签文件始终轮询：即使当前在日期模式，Windows 新建/修改便签也要立刻显示
     api('/api/stickies').then(function (r) {
       var remote = r.updated || '';
@@ -487,15 +891,43 @@
           var cur = null;
           state.stickies.forEach(function (x) { if (x.id === state.currentStickyId) cur = x; });
           if (cur) {
-            var caret = getCaretGlobalOffset();
-            state.applyingRemote = true;
-            setEditorHtml(cur.html || '');
-            $('curDate').textContent = '📌 ' + cur.name;
-            state.lastUpdated = cur.updated || '';
-            state.dirty = false;
-            resetUndoStack(); updateCounts(); setSaveState('已保存');
-            if (caret >= 0) setCaretGlobalOffset(caret);
-            state.applyingRemote = false;
+            if (cur.updated !== state.lastUpdated && !state.dirty && state.currentStickyId === curStickyId) {
+              if (cur.locked) {
+                if (!cur.cipher) { return; }
+                var pwd = state.stickyPasswords[cur.id];
+                if (pwd) {
+                  try {
+                    var d = decryptItem(pwd, cur.cipher);
+                    var caret = getCaretGlobalOffset();
+                    state.applyingRemote = true;
+                    setEditorEditable();
+                    setEditorHtml(d.html || '');
+                    $('curDate').textContent = '🔒 ' + cur.name;
+                    state.lastUpdated = cur.updated || '';
+                    state.dirty = false;
+                    resetUndoStack(); updateCounts(); setSaveState('已加密');
+                    state.savedSig = sigOf(cleanEditorHtml(), editorPlainText(), true);
+                    if (caret >= 0) setCaretGlobalOffset(caret);
+                    state.applyingRemote = false;
+                  } catch (e) { }
+                } else {
+                  showLockedSticky(cur);
+                }
+              } else {
+                var caret2 = getCaretGlobalOffset();
+                state.applyingRemote = true;
+                setEditorEditable();
+                setEditorHtml(cur.html || '');
+                $('curDate').textContent = '📌 ' + cur.name;
+                state.lastUpdated = cur.updated || '';
+                state.dirty = false;
+                resetUndoStack(); updateCounts(); setSaveState('已保存');
+                state.savedSig = sigOf(cleanEditorHtml(), editorPlainText(), false);
+                if (caret2 >= 0) setCaretGlobalOffset(caret2);
+                state.applyingRemote = false;
+                updateLockBtn();
+              }
+            }
           } else {
             state.currentStickyId = null;
             switchDate(todayStr());
@@ -506,22 +938,50 @@
     }).catch(function () { });
 
     if (state.currentStickyId || !state.current) return;
+    var curKey = state.current;
     api('/api/note?date=' + encodeURIComponent(state.current)).then(function (r) {
-      if (!state.current || state.dirty || state.composing || state.applyingRemote) return;
+      if (!state.current || state.current !== curKey || state.dirty || state.composing || state.applyingRemote) return;
       var remote = r.updated || '';
       if (!remote || remote === state.lastUpdated) return;
-      // 对端改了：整篇重载并恢复光标，避免打断用户（此时本地无未保存内容）。
-      var caret = getCaretGlobalOffset();
+      if (r.locked) {
+        var pwd = state.notePasswords[curKey];
+        if (pwd) {
+          try {
+            var d = decryptItem(pwd, r.cipher || '');
+            var caret = getCaretGlobalOffset();
+            state.applyingRemote = true;
+            setEditorEditable();
+            setEditorHtml(d.html || '');
+            state.lastUpdated = remote;
+            state.noteLocked = true; state.noteUnlocked = true; state.notePassword = pwd;
+            state.dirty = false;
+            resetUndoStack(); updateCounts(); setSaveState('已加密'); updateLockBtn();
+            state.savedSig = sigOf(cleanEditorHtml(), editorPlainText(), true);
+            if (caret >= 0) setCaretGlobalOffset(caret);
+            state.applyingRemote = false;
+          } catch (e) { }
+        } else {
+          showLockedNote(curKey, r);
+        }
+        return;
+      }
+      // 对端把这篇改成了未加密内容
+      var wasLocked = state.noteLocked;
+      state.noteLocked = false; state.noteUnlocked = false; state.notePassword = null;
+      delete state.notePasswords[curKey];
+      var caret2 = getCaretGlobalOffset();
       state.applyingRemote = true;
+      setEditorEditable();
       setEditorHtml(r.html || '');
       state.lastUpdated = remote;
       state.dirty = false;
       resetUndoStack();
       updateCounts();
-      setSaveState('已保存');
-      if (caret >= 0) setCaretGlobalOffset(caret);
+      setSaveState('已保存'); updateLockBtn();
+      state.savedSig = sigOf(cleanEditorHtml(), editorPlainText(), false);
+      if (caret2 >= 0) setCaretGlobalOffset(caret2);
       state.applyingRemote = false;
-      toast('已同步 Windows 端的修改');
+      toast(wasLocked ? '已同步对端的修改' : '已同步 Windows 端的修改');
     }).catch(function () { });
   }
 
@@ -734,14 +1194,14 @@
     if (r) r.disabled = !(state.undoPos >= 0 && state.undoPos < state.undoStack.length - 1);
   }
   function resetUndoStack() {
-    state.undoStack = [$('editor').innerHTML];
+    state.undoStack = [cleanEditorHtml()];
     state.undoPos = 0;
     clearTimeout(state.undoTimer);
     updateUndoButtons();
   }
   function commitUndoSnapshot() {
     if (state.applyingUndo || state.applyingRemote) return;
-    var html = $('editor').innerHTML;
+    var html = cleanEditorHtml();
     if (state.undoPos >= 0 && state.undoPos < state.undoStack.length &&
         state.undoStack[state.undoPos] === html) return;
     if (state.undoPos < state.undoStack.length - 1)
@@ -773,6 +1233,7 @@
     var caret = getCaretGlobalOffset();
     state.applyingUndo = true;
     $('editor').innerHTML = html;
+    renderAllAudioBars();
     state.dirty = false;
     state.applyingUndo = false;
     if (caret >= 0) setCaretGlobalOffset(caret);
@@ -825,6 +1286,7 @@
     var out = '';
     Array.prototype.forEach.call(block.childNodes, function (n) {
       if (n.nodeType === 3) out += n.nodeValue;
+      else if (n.nodeType === 1 && n.classList && n.classList.contains('dn-audio')) out += '\uFFFC';
       else if (n.nodeType === 1 && n.tagName === 'IMG') out += '\uFFFC';
       else if (n.nodeType === 1 && n.tagName === 'BR') out += '\n';
       else if (n.nodeType === 1) out += (n.innerText || n.textContent || '');
@@ -835,11 +1297,15 @@
     var text = editorPlainText();
     $('charCount').textContent = text.length + ' 字';
   }
+  function sigOf(html, text, locked) {
+    return (locked ? 'L:' : 'P:') + (html || '') + '\u0001' + (text || '');
+  }
   function scheduleSave() {
     state.dirty = true;
     setSaveState('保存中…');
     clearTimeout(state.saveTimer);
-    state.saveTimer = setTimeout(saveNow, 800);
+    // 编辑停止 2 秒后再自动保存（延长防抖时间，减少频繁写盘与跨端同步）
+    state.saveTimer = setTimeout(saveNow, 2000);
   }
   function saveNow() {
     if (!state.dirty) return;
@@ -847,7 +1313,7 @@
     var editor = $('editor');
     // 只读取当前 DOM 保存，绝不重写 innerHTML —— 重写会重置光标，
     // 导致「输入 1. 变成 .1」和「回车后光标往上蹦」。编号在回车/删除时已排好。
-    var html = editor.innerHTML;
+    var html = cleanEditorHtml();
     var text = editorPlainText();
 
     // 便签模式：把编辑区内容写回对应便签
@@ -855,25 +1321,62 @@
       var st = null;
       state.stickies.forEach(function (x) { if (x.id === state.currentStickyId) st = x; });
       if (!st) { state.dirty = false; return; }
-      st.html = html; st.text = text;
-      st.updated = new Date().toISOString().slice(0, 19);
-      post('/api/stickies', { stickies: state.stickies, updated: new Date().toISOString().slice(0, 19) }).then(function (r) {
-        state.dirty = false;
-        setSaveState('已保存');
+      var stLocked = !!st.locked;
+      var stSig = sigOf(html, text, stLocked);
+      // 内容与上次加载/保存完全一致：不自动保存（不刷新 updated，避免触发另一端重载）
+      if (stSig === state.savedSig) { state.dirty = false; setSaveState(stLocked ? '已加密' : '已保存'); return; }
+      var stPwd = state.stickyPasswords[st.id];
+      if (stLocked) {
+        if (!stPwd) { state.dirty = false; return; }
+        st.cipher = encryptItem(stPwd, html, text);
+        st.html = ''; st.text = '';
+      } else {
+        st.html = html; st.text = text;
+      }
+      st.updated = localIso();
+      state.dirty = false;
+      var prevStSig = state.savedSig;
+      state.savedSig = stSig;
+      post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
+        setSaveState(stLocked ? '已加密' : '已保存');
         if (r && r.updated) state.lastStickiesUpdated = r.updated;
         renderStickyList();
-      }).catch(function () { setSaveState('保存失败'); toast('保存失败，请稍后重试'); });
+      }).catch(function () { state.savedSig = prevStSig; state.dirty = true; setSaveState('保存失败'); toast('保存失败，请稍后重试'); });
       return;
     }
 
     if (!state.current) return;
-    post('/api/note', { date: state.current, html: html, text: text }).then(function (r) {
+    var noteLocked = !!state.noteLocked;
+    var noteSig = sigOf(html, text, noteLocked);
+    if (noteSig === state.savedSig) { state.dirty = false; setSaveState(noteLocked ? '已加密' : '已保存'); return; }
+    if (noteLocked) {
+      if (!state.noteUnlocked || !state.notePassword) return;
+      var cipher = encryptItem(state.notePassword, html, text);
       state.dirty = false;
+      var prevLockSig = state.savedSig;
+      state.savedSig = noteSig;
+      post('/api/note', { date: state.current, locked: true, cipher: cipher }).then(function (r) {
+        setSaveState('已加密');
+        if (r && r.updated) state.lastUpdated = r.updated;
+      }).catch(function () {
+        state.savedSig = prevLockSig;
+        state.dirty = true;
+        setSaveState('保存失败');
+        toast('保存失败，请稍后重试');
+      });
+      return;
+    }
+    state.dirty = false;
+    var prevNoteSig = state.savedSig;
+    state.savedSig = noteSig;
+    post('/api/note', { date: state.current, html: html, text: text }).then(function (r) {
       setSaveState('已保存');
       // 服务端回传刚写入的 updated，避免轮询把"自己的保存"当成对端改动。
       if (r && r.updated) state.lastUpdated = r.updated;
       loadDates().then(renderDates);
     }).catch(function () {
+      state.savedSig = prevNoteSig;
+      state.dirty = true;
       setSaveState('保存失败');
       toast('保存失败，请稍后重试');
     });
@@ -974,6 +1477,13 @@
     return p;
   }
 
+  // 行块的纯文本：使用 textContent 保留行尾空格（innerText 会吞掉「2. 」的空格，导致编号与光标错乱）
+  function blockPlainText(block) {
+    if (!block) return '';
+    if (block.nodeType === 3) return block.nodeValue || '';
+    return (block.textContent || '').replace(/\u00a0/g, ' ');
+  }
+
   // 删除块开头 count 个纯文本字符（跨文本节点），保留图片/链接等富内容。
   // 用于"退出编号"：只去掉编号前缀，后面的图片原样不动。
   function removeLeadingChars(block, count) {
@@ -986,12 +1496,95 @@
       else { node.nodeValue = v.substring(remaining); remaining = 0; }
     }
   }
+  // 只替换行首编号，保留行内样式 / 链接 / 图片等富内容（Windows 端生成的 HTML 常带 span）。
+  function replaceBlockNumberPrefix(block, oldLen, newPrefix) {
+    if (!block || block.nodeType !== 1 || oldLen <= 0) return;
+    var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false);
+    var node, remaining = oldLen, empties = [];
+    while (remaining > 0 && (node = walker.nextNode())) {
+      var v = node.nodeValue || '';
+      if (v.length <= remaining) {
+        empties.push(node);
+        remaining -= v.length;
+      } else {
+        node.nodeValue = v.substring(remaining);
+        remaining = 0;
+      }
+    }
+    if (remaining > 0) return; // 文本不足，放弃改动，避免破坏内容
+    empties.forEach(function (n) {
+      if (!n.nodeValue && n.parentNode) n.parentNode.removeChild(n);
+    });
+    if (newPrefix) block.insertBefore(document.createTextNode(newPrefix), block.firstChild);
+  }
+
   function getEditorTextLength() { return editorPlainText().length; }
+
+  // 指定块内按纯文本偏移设置光标（空块也能正确定位到该行，不会落到上一行末尾）
+  function setCaretInBlock(block, offset) {
+    if (!block) return;
+    offset = Math.max(0, offset || 0);
+    var sel = window.getSelection();
+    var range = document.createRange();
+    if (block.nodeType === 3) {
+      range.setStart(block, Math.min(offset, (block.nodeValue || '').length));
+      range.collapse(true);
+    } else {
+      var walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, null, false);
+      var node, remaining = offset, placed = false;
+      while ((node = walker.nextNode())) {
+        var len = node.nodeValue.length;
+        if (remaining <= len) { range.setStart(node, remaining); range.collapse(true); placed = true; break; }
+        remaining -= len;
+      }
+      if (!placed) {
+        try { range.setStart(block, 0); } catch (e) { range.selectNodeContents(block); }
+        range.collapse(true);
+      }
+    }
+    sel.removeAllRanges(); sel.addRange(range);
+  }
+
+  // 捕获 / 恢复光标：以「所在块 + 块内偏移」定位，比全局文本偏移可靠（空块、行尾空格都不会错位）
+  function captureCaretPos() {
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    var range = sel.getRangeAt(0);
+    if (!range.collapsed) return null;
+    var editor = $('editor');
+    if (!editor.contains(range.startContainer)) return null;
+    var block = blockFromRange(range);
+    if (!block) return null;
+    return { block: block, offset: caretOffsetInRange(block, range) };
+  }
+  function restoreCaretPos(pos) {
+    if (!pos || !pos.block || !$('editor').contains(pos.block)) return;
+    setCaretInBlock(pos.block, pos.offset);
+  }
+
+  function isPlainBlock(block) {
+    if (!block) return false;
+    if (block.nodeType === 3) return true;
+    return !block.querySelector('a, img, b, strong, i, em, u, span, font, .dn-audio');
+  }
+
+  // 重排编号但保持光标）：按「所在行 + 行内偏移」恢复，绝不用全局字符偏移。
+  // 全局偏移不区分段落之间的换行，删空新编号行后会把光标错误地放到上一行结尾。
+  function renumberKeepingCaret() {
+    var pos = captureCaretPos();
+    var oldPrefix = (pos && pos.block) ? AN.leadingNumberLength(blockPlainText(pos.block), rules()) : 0;
+    renumberEditor();
+    if (pos && pos.block && $('editor').contains(pos.block)) {
+      var newPrefix = AN.leadingNumberLength(blockPlainText(pos.block), rules());
+      var off = pos.offset;
+      if (oldPrefix > 0 && newPrefix > 0 && off >= oldPrefix) off = newPrefix + (off - oldPrefix);
+      restoreCaretPos({ block: pos.block, offset: off });
+    }
+  }
 
   function handleEnter(e) {
     if (e.ctrlKey || e.shiftKey || e.altKey) return;
     // 输入法合成期间不处理（keyCode 229 / isComposing 是浏览器标准标志）。
-    // 收到非合成 keydown 时顺手清掉可能卡住的标志，避免中文上屏后回车失效。
     if (e.isComposing || e.keyCode === 229) return;
     state.composing = false;
 
@@ -1000,73 +1593,21 @@
     if (!sel || !sel.rangeCount) return;
     var range = sel.getRangeAt(0);
     if (!editor.contains(range.startContainer)) return;
+    if (!range.collapsed) return; // 有选区时交给浏览器默认行为
 
-    // 光标所在"行" = editor 的直接子节点。它可能是 <p>/<div>，也可能是
-    // 刚输入、尚未被浏览器包成块的一段裸文本节点。旧版只认 <p>/<div>，
-    // 导致第一行（裸文本）回车时直接 return，编号不生效 —— 这是主要 bug。
     var block = range.startContainer;
     while (block && block.parentNode !== editor) block = block.parentNode;
     if (!block) return;
 
-    // 含图片的行：用户约定「编号后带图片再回车 = 退出编号，不生成新行」（两端一致）。
-    // 只清除当前行的编号前缀、保留图片，绝不插入新段落，也绝不重建原块（会丢 <img>）。
-    var hasImg = (block.nodeType === 1 && block.querySelector('img'));
-    if (hasImg) {
+    // 含图片/音频的行：用户约定「编号后带图片再回车 = 退出编号，不生成新行」（两端一致）。
+    var hasMedia = (block.nodeType === 1 && block.querySelector('img, .dn-audio'));
+    if (hasMedia) {
       var rtext = blockText(block);
       var rlen = AN.leadingNumberLength(rtext, rules());
       if (rlen > 0) {
-        // 只删段首编号对应的纯文本字符，图片原样保留
         removeLeadingChars(block, rlen);
-        var rcaret = getCaretGlobalOffset();
-        renumberEditor();
-        setCaretGlobalOffset(Math.max(0, Math.min(rcaret - rlen, getEditorTextLength())));
+        renumberKeepingCaret();
       }
-      scheduleUndoCommit();
-      scheduleSave(); updateCounts();
-      e.preventDefault();
-      return;
-    }
-
-    // 其他富内容行（加粗/链接/下划线/字体样式）：绝不重建原块（replaceChild 会丢格式/链接）。
-    // 只在原块之后插入一个新段落，编号按块文本判断，原块原样保留。
-    var rich = (block.nodeType === 1 && block.querySelector('a, b, strong, i, em, span, font, u'));
-    if (rich) {
-      var rtext2 = blockText(block);
-      var rnext = AN.nextPrefix(rtext2, rules());
-      // 空编号行（含富样式）回车：清除编号、退出列表，不插入新行。
-      // 旧实现无论 exitList 都用空前缀插入新行，导致「编号后无文本回车不清编号、直接换行」。
-      if (rnext && rnext.exitList) {
-        var rlen = AN.leadingNumberLength(rtext2, rules());
-        if (rlen > 0) removeLeadingChars(block, rlen);
-        var rcaret2 = getCaretGlobalOffset();
-        renumberEditor();
-        setCaretGlobalOffset(Math.max(0, rcaret2 - rlen));
-        scheduleUndoCommit();
-        scheduleSave(); updateCounts();
-        e.preventDefault();
-        return;
-      }
-      // 行首回车：在上方新增一行（只放编号前缀），原富内容行及后续编号顺延，原块格式不动。
-      if (caretOffsetIn(block) === 0 && rnext && !rnext.exitList) {
-        var rlen2 = AN.leadingNumberLength(rtext2, rules());
-        var rline = makeLine(rtext2.substring(0, rlen2));
-        editor.insertBefore(rline, block);
-        setCaret(rline, rlen2);
-        var rc4 = getCaretGlobalOffset();
-        renumberEditor();
-        setCaretGlobalOffset(rc4);
-        scheduleUndoCommit();
-        scheduleSave(); updateCounts();
-        e.preventDefault();
-        return;
-      }
-      var rprefix = (rnext && !rnext.exitList) ? rnext.prefix : '';
-      var added = makeLine(rprefix);
-      editor.insertBefore(added, block.nextSibling);
-      setCaret(added, rprefix.length);
-      var rcaret3 = getCaretGlobalOffset();
-      renumberEditor();
-      setCaretGlobalOffset(rcaret3);
       scheduleUndoCommit();
       scheduleSave(); updateCounts();
       e.preventDefault();
@@ -1074,105 +1615,252 @@
     }
 
     var bare = block.nodeType === 3;
-    var text = bare ? (block.nodeValue || '') : (block.innerText || '');
-    var off = bare ? range.startOffset : caretOffsetIn(block);
-    var before = text.substring(0, off);
-    var after = text.substring(off);
-
-    // 光标在编号行最前面（行首）回车：在上方新增一行，原行及后续编号顺延。
-    // 与 Windows 端一致：「1.甲 / 2.乙」在「1.甲」行首回车 → 「1.（空）/ 2.甲 / 3.乙」。
-    // 用整行 text 判断编号（行首时 before 为空，nextPrefix(before) 认不出编号行）。
-    // 行中/行尾回车仍走下方插入的原有行为，不受影响。
+    var text = blockPlainText(block);
+    var off = bare ? Math.min(range.startOffset, text.length) : caretOffsetInRange(block, range);
     var whole = AN.nextPrefix(text, rules());
-    if (off === 0 && whole && !whole.exitList) {
-      var wlen = AN.leadingNumberLength(text, rules());
-      var wline = makeLine(text.substring(0, wlen)); // 新行只放编号前缀，内容为空
-      editor.insertBefore(wline, block);
-      setCaret(wline, wlen);
-      var wcaret = getCaretGlobalOffset();
+    var prefixLen = AN.leadingNumberLength(text, rules());
+
+    // 光标在编号行行首（编号之前）回车：在上方新增一个空白行（不带编号），本行与后续编号保持不变。
+    // 原行若是裸文本节点，先包成 <p>，否则后续重排会忽略它，留着旧编号。
+    if (off === 0 && whole && !whole.exitList && prefixLen > 0) {
+      if (bare) {
+        var wrapped = makeLine(text);
+        editor.replaceChild(wrapped, block);
+        block = wrapped;
+      }
+      var blankLine = makeLine('');
+      editor.insertBefore(blankLine, block);
       renumberEditor();
-      setCaretGlobalOffset(wcaret);
+      setCaretInBlock(blankLine, 0);
       scheduleUndoCommit();
       scheduleSave(); updateCounts();
       e.preventDefault();
       return;
     }
 
-    var next = AN.nextPrefix(before, rules());
-    if (!next) return; // 非编号行，交给浏览器默认换行
-
+    // 非编号行：交给浏览器默认换行
+    if (!whole) return;
     e.preventDefault();
 
-    // 空编号行回车 -> 清除当前行编号，变成空行（Word 行为）。
-    // 旧实现插入一个空的新行、原行编号仍留着，表现为「回车删不掉编号」。
-    if (next.exitList) {
-      var len = AN.leadingNumberLength(before, rules());
-      var clean = makeLine(before.substring(len) + after);
+    if (whole.exitList) {
+      // 整行只有编号（编号后没有任何内容）回车：清除编号并留在当前行（退出列表）
+      var clean = makeLine('');
       editor.replaceChild(clean, block);
-      setCaret(clean, 0);
-    } else {
-      // 当前行只保留光标前内容；光标后的内容移到新行并加上编号。
+      renumberEditor();
+      setCaretInBlock(clean, 0);
+    } else if (bare) {
+      // 裸文本节点：直接按字符拆分
+      var before = text.substring(0, off);
+      var after = text.substring(off);
       var line1 = makeLine(before);
-      var line2 = makeLine(next.prefix + after);
+      var line2 = makeLine(whole.prefix + after);
       editor.replaceChild(line1, block);
       editor.insertBefore(line2, line1.nextSibling);
-      setCaret(line2, next.prefix.length);
+      renumberEditor();
+      var n1 = AN.leadingNumberLength(blockPlainText(line2), rules());
+      setCaretInBlock(line2, Math.min(n1, blockPlainText(line2).length));
+    } else {
+      // 已包成 <p>/<div> 的行：从光标处拆开。
+      // 光标前的留在本行，光标后的内容（含加粗/链接等内联节点）移到下一行并加上新编号；
+      // 这样「1.|文字」在编号与文字之间回车会得到「1. 」+「2. 文字」，而不是只往下方加空行。
+      var suffixRange = document.createRange();
+      suffixRange.setStart(range.startContainer, range.startOffset);
+      suffixRange.setEnd(block, block.childNodes.length);
+      var frag = suffixRange.extractContents();
+      var hasContent = ((frag.textContent || '').length > 0) ||
+        (frag.querySelector && !!frag.querySelector('img, .dn-audio, a, b, strong, i, em, u, span, font'));
+      var lineNext = document.createElement('p');
+      lineNext.textContent = whole.prefix;
+      if (hasContent) lineNext.appendChild(frag);
+      editor.insertBefore(lineNext, block.nextSibling);
+      renumberEditor();
+      var n2 = AN.leadingNumberLength(blockPlainText(lineNext), rules());
+      setCaretInBlock(lineNext, Math.min(n2, blockPlainText(lineNext).length));
     }
-
-    // 全文重排（保持连续编号），并保持光标相对位置不跳动
-    var caret = getCaretGlobalOffset();
-    renumberEditor();
-    setCaretGlobalOffset(caret);
     scheduleUndoCommit();
     scheduleSave();
     updateCounts();
+  }
+
+  // 退格修复：新编号行行首退格 = 删除换行；非空编号行行首退格 = 先取消编号
+  function handleBackspace(e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (e.isComposing || e.keyCode === 229) return false;
+    var editor = $('editor');
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return false;
+    var range = sel.getRangeAt(0);
+    if (!range.collapsed || !editor.contains(range.startContainer)) return false;
+    var block = blockFromRange(range);
+    if (!block) return false;
+    var bare = block.nodeType === 3;
+    var text = blockPlainText(block);
+    var off = bare ? range.startOffset : caretOffsetInRange(block, range);
+    if (off !== 0) return false;
+
+    var blocks = [];
+    Array.prototype.forEach.call(editor.childNodes, function (n) {
+      if (n.nodeType === 1 || n.nodeType === 3) blocks.push(n);
+    });
+    var idx = blocks.indexOf(block);
+    var prefixLen = AN.leadingNumberLength(text, rules());
+    if (prefixLen > 0) {
+      var rest = text.substring(prefixLen);
+      if (!rest.trim()) {
+        // 空编号行：删除该行（即删掉刚换出来的那一行），光标回到上一行末尾
+        if (idx > 0) {
+          var prev = blocks[idx - 1];
+          editor.removeChild(block);
+          renumberEditor();
+          setCaretInBlock(prev, blockPlainText(prev).length);
+        } else {
+          var clean = makeLine('');
+          editor.replaceChild(clean, block);
+          renumberEditor();
+          setCaretInBlock(clean, 0);
+        }
+      } else {
+        // 有内容的编号行：第一次退格先去掉编号，第二次再与上一行合并
+        var plain = makeLine(rest);
+        editor.replaceChild(plain, block);
+        renumberEditor();
+        setCaretInBlock(plain, 0);
+      }
+      e.preventDefault();
+      scheduleUndoCommit(); scheduleSave(); updateCounts();
+      return true;
+    }
+
+    // 普通行行首：与上一行合并（并删掉这个换行）
+    if (idx > 0) {
+      var prev2 = blocks[idx - 1];
+      var prevText = blockPlainText(prev2);
+      if (prev2.nodeType === 3) prev2.nodeValue = prevText + text;
+      else if (isPlainBlock(prev2)) prev2.textContent = prevText + text;
+      else prev2.appendChild(document.createTextNode(text));
+      editor.removeChild(block);
+      renumberEditor();
+      setCaretInBlock(prev2, prevText.length);
+      e.preventDefault();
+      scheduleUndoCommit(); scheduleSave(); updateCounts();
+      return true;
+    }
+    return false;
   }
 
   function renumberEditor() {
     var editor = $('editor');
     var blocks = [];
     Array.prototype.forEach.call(editor.childNodes, function (node) {
-      if (node.nodeType === 1) blocks.push(node);
+      if (node.nodeType === 1 && (node.tagName === 'P' || node.tagName === 'DIV')) blocks.push(node);
+      else if (node.nodeType === 3 && node.nodeValue !== '') blocks.push(node);
     });
-    var lines = blocks.map(function (b) { return b.innerText || ''; });
+    var lines = blocks.map(function (b) { return blockPlainText(b); });
     var numbered = AN.renumberLines(lines, rules());
     blocks.forEach(function (b, i) {
-      if (numbered[i] !== lines[i]) {
-        // 含富内容（链接/图片/加粗）的行整行重写会破坏内容，跳过；
-        // 纯编号行安全地只改第一个文本节点，避免整块 innerHTML 抖动。
-        if (b.querySelector('a, img, b, strong, i, em')) return;
-        if (b.firstChild && b.firstChild.nodeType === 3) {
-          b.firstChild.nodeValue = numbered[i];
-        } else {
-          b.textContent = numbered[i];
-        }
+      if (numbered[i] === lines[i]) return;
+      if (b.nodeType === 3) { b.nodeValue = numbered[i]; return; }
+      // 纯文本行整行重写；含富内容（链接/图片/音频/字体样式 span）的行只替换行首编号，
+      // 不能整行跳过：否则编号计数已经前进、显示文本却仍是旧编号，出现重号与跳号。
+      if (isPlainBlock(b)) {
+        b.textContent = numbered[i];
+        if (!numbered[i]) b.innerHTML = '<br>';
+        return;
+      }
+      var oldPrefixLen = AN.leadingNumberLength(lines[i], rules());
+      var newPrefixLen = AN.leadingNumberLength(numbered[i], rules());
+      if (oldPrefixLen > 0 && newPrefixLen > 0) {
+        replaceBlockNumberPrefix(b, oldPrefixLen, numbered[i].substring(0, newPrefixLen));
       }
     });
   }
 
-  // ---------- 图片粘贴 ----------
+  // ---------- 图片 / 纯文本粘贴 ----------
+  // 把多行纯文本（如 Excel 多单元格：制表符分列、换行分行）按行插入编辑器
+  function insertPlainTextAtCaret(raw) {
+    var text = String(raw || '').replace(/\r\n?/g, '\n');
+    if (!text) return;
+    var editor = $('editor');
+    var sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !editor.contains(sel.getRangeAt(0).startContainer)) {
+      var lines0 = text.split('\n');
+      var last0 = null;
+      lines0.forEach(function (ln) { var p = makeLine(ln); editor.appendChild(p); last0 = p; });
+      if (last0) setCaretInBlock(last0, blockPlainText(last0).length);
+      return;
+    }
+    var range = sel.getRangeAt(0);
+    if (!range.collapsed) {
+      range.deleteContents();
+      try { range.collapse(true); } catch (e) { }
+      sel.removeAllRanges(); sel.addRange(range);
+    }
+    var block = blockFromRange(range);
+    if (!block) {
+      var lines1 = text.split('\n');
+      var last1 = null;
+      lines1.forEach(function (ln) { var p = makeLine(ln); editor.appendChild(p); last1 = p; });
+      if (last1) setCaretInBlock(last1, blockPlainText(last1).length);
+      return;
+    }
+    var bare = block.nodeType === 3;
+    var full = blockPlainText(block);
+    var off = bare ? range.startOffset : caretOffsetInRange(block, range);
+    off = Math.max(0, Math.min(off, full.length));
+    var before = full.substring(0, off), after = full.substring(off);
+    var lines = text.split('\n');
+    var created = [];
+    for (var i = 0; i < lines.length; i++) {
+      var part = (i === 0 ? before : '') + lines[i] + (i === lines.length - 1 ? after : '');
+      var p = makeLine(part);
+      editor.insertBefore(p, block);
+      created.push(p);
+    }
+    editor.removeChild(block);
+    if (!editor.firstChild) editor.appendChild(makeLine(''));
+    var lastP = created[created.length - 1];
+    var caretOff = (lines.length === 1 ? before.length : 0) + lines[lines.length - 1].length;
+    setCaretInBlock(lastP, caretOff);
+  }
+
   function handlePaste(e) {
-    var items = e.clipboardData && e.clipboardData.items;
-    if (!items) return;
-    for (var i = 0; i < items.length; i++) {
-      if (items[i].type.indexOf('image/') === 0) {
-        e.preventDefault();
-        var file = items[i].getAsFile();
-        var reader = new FileReader();
-        reader.onload = function (ev) {
-          var img = document.createElement('img');
-          img.src = ev.target.result;
-          img.style.maxWidth = '100%';
-          insertNode(img);
-          scheduleSave(); updateCounts();
-        };
-        reader.readAsDataURL(file);
-        return;
+    var cd = e.clipboardData;
+    if (!cd) return;
+    var items = cd.items;
+    if (items) {
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image/') === 0) {
+          e.preventDefault();
+          var file = items[i].getAsFile();
+          var reader = new FileReader();
+          reader.onload = function (ev) {
+            var img = document.createElement('img');
+            img.src = ev.target.result;
+            img.style.maxWidth = '100%';
+            insertNode(img);
+            renderAllAudioBars();
+            scheduleUndoCommit(); scheduleSave(); updateCounts();
+          };
+          reader.readAsDataURL(file);
+          return;
+        }
       }
     }
+    var text = cd.getData('text/plain') || '';
+    if (!text) return;
+    var html = cd.getData('text/html') || '';
+    // Excel / WPS 表格复制：HTML 里带 table 或纯文本带制表符/换行 → 一律按纯文本粘贴，
+    // 保留列间制表符与行间换行，不再贴成乱码表格。
+    var tableLike = /<table\b|<tr\b|<td\b|<th\b|urn:schemas-microsoft-com:office:excel|ProgId.*Excel/i.test(html) ||
+                    /\t/.test(text) || /\n/.test(text.replace(/\s+$/, ''));
+    if (tableLike) {
+      e.preventDefault();
+      insertPlainTextAtCaret(text);
+      scheduleUndoCommit(); scheduleSave(); updateCounts();
+      return;
+    }
     // 纯文本 URL/邮箱自动转超链接
-    var text = e.clipboardData.getData('text/plain');
-    if (text && /^(https?:\/\/|www\.|[\w.+-]+@[\w-]+\.[\w.]+)/i.test(text.trim())) {
+    if (/^(https?:\/\/|www\.|[\w.+-]+@[\w-]+\.[\w.]+)\s*$/i.test(text.trim())) {
       e.preventDefault();
       var a = document.createElement('a');
       var url = text.trim();
@@ -1180,17 +1868,124 @@
       a.textContent = url;
       a.target = '_blank'; a.rel = 'noopener';
       insertNode(a);
-      scheduleSave(); updateCounts();
+      scheduleUndoCommit(); scheduleSave(); updateCounts();
     }
   }
   function insertNode(node) {
+    var editor = $('editor');
     var sel = window.getSelection();
-    if (!sel || !sel.rangeCount) { $('editor').appendChild(node); return; }
+    if (!sel || !sel.rangeCount || !editor.contains(sel.getRangeAt(0).startContainer)) {
+      var p = editor.lastElementChild;
+      if (!p) { p = makeLine(''); editor.appendChild(p); }
+      p.appendChild(node);
+      var r2 = document.createRange(); r2.selectNodeContents(p); r2.collapse(false);
+      sel.removeAllRanges(); sel.addRange(r2);
+      return;
+    }
     var range = sel.getRangeAt(0);
+    // 空行占位 <br>：插入媒体前把占位换行清掉，避免媒体后面多空一行
+    if (range.startContainer.nodeType === 1 && range.startContainer.childNodes.length === 1 &&
+        range.startContainer.firstChild.nodeName === 'BR') {
+      range.startContainer.removeChild(range.startContainer.firstChild);
+    }
     range.deleteContents();
     range.insertNode(node);
     range.setStartAfter(node); range.collapse(true);
     sel.removeAllRanges(); sel.addRange(range);
+  }
+
+  // ---------- 音频条 ----------
+  function fmtAudioTime(t) {
+    if (!isFinite(t) || t < 0) return '0:00';
+    var m = Math.floor(t / 60), s = Math.floor(t % 60);
+    return m + ':' + (s < 10 ? '0' : '') + s;
+  }
+  function hydrateAudioBar(el) {
+    if (!el || el._dnReady) return;
+    var src = el.getAttribute('data-src') || '';
+    if (!src) return;
+    el._dnReady = true;
+    el.setAttribute('contenteditable', 'false');
+    el.innerHTML = '';
+    var name = el.getAttribute('data-name') || '音频';
+    var play = document.createElement('button');
+    play.type = 'button'; play.className = 'dn-audio-play'; play.textContent = '▶'; play.title = '播放 / 暂停';
+    var info = document.createElement('span');
+    info.className = 'dn-audio-name'; info.textContent = '🎵 ' + name;
+    var range = document.createElement('input');
+    range.type = 'range'; range.className = 'dn-audio-seek'; range.min = '0'; range.max = '1000'; range.value = '0';
+    var time = document.createElement('span');
+    time.className = 'dn-audio-time'; time.textContent = '0:00';
+    var rm = document.createElement('button');
+    rm.type = 'button'; rm.className = 'dn-audio-del'; rm.textContent = '✕'; rm.title = '删除音频';
+    el.appendChild(play); el.appendChild(info); el.appendChild(range); el.appendChild(time); el.appendChild(rm);
+
+    var audio = new Audio();
+    audio.preload = 'metadata';
+    audio.src = src;
+    el._dnAudio = audio;
+    var dragging = false;
+    play.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+    play.addEventListener('click', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      if (state.activeAudio && state.activeAudio !== audio) {
+        try { state.activeAudio.pause(); } catch (e) { }
+      }
+      if (audio.paused) {
+        audio.play().catch(function () { toast('无法播放该音频'); });
+      } else audio.pause();
+    });
+    audio.addEventListener('play', function () {
+      if (state.activeAudio && state.activeAudio !== audio) { try { state.activeAudio.pause(); } catch (e) { } }
+      state.activeAudio = audio;
+      play.textContent = '⏸';
+    });
+    audio.addEventListener('pause', function () { play.textContent = '▶'; });
+    audio.addEventListener('ended', function () { play.textContent = '▶'; range.value = '0'; time.textContent = '0:00'; });
+    audio.addEventListener('loadedmetadata', function () {
+      time.textContent = fmtAudioTime(audio.duration);
+    });
+    audio.addEventListener('timeupdate', function () {
+      if (!dragging && audio.duration && isFinite(audio.duration)) {
+        range.value = Math.round(audio.currentTime / audio.duration * 1000);
+      }
+      time.textContent = fmtAudioTime(audio.currentTime);
+    });
+    range.addEventListener('input', function () {
+      dragging = true;
+      var d = audio.duration;
+      if (d && isFinite(d)) {
+        var nt = (parseInt(range.value, 10) / 1000) * d;
+        try { audio.currentTime = nt; } catch (e) { }
+        time.textContent = fmtAudioTime(nt);
+      }
+    });
+    range.addEventListener('change', function () { dragging = false; });
+    range.addEventListener('pointerup', function () { dragging = false; });
+    range.addEventListener('pointercancel', function () { dragging = false; });
+    rm.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+    rm.addEventListener('click', function (ev) {
+      ev.preventDefault(); ev.stopPropagation();
+      try { audio.pause(); } catch (e) { }
+      if (el.parentNode) el.parentNode.removeChild(el);
+      scheduleUndoCommit(); scheduleSave(); updateCounts();
+    });
+  }
+  function renderAllAudioBars(root) {
+    var scope = root || $('editor');
+    if (!scope || !scope.querySelectorAll) return;
+    if (scope.classList && scope.classList.contains('dn-audio')) hydrateAudioBar(scope);
+    Array.prototype.forEach.call(scope.querySelectorAll('.dn-audio'), hydrateAudioBar);
+  }
+  function insertAudioSpan(dataUri, name) {
+    var span = document.createElement('span');
+    span.className = 'dn-audio';
+    span.setAttribute('contenteditable', 'false');
+    span.setAttribute('data-src', dataUri);
+    span.setAttribute('data-name', name || '音频');
+    insertNode(span);
+    hydrateAudioBar(span);
+    scheduleUndoCommit(); scheduleSave(); updateCounts();
   }
 
   // ---------- 超链接自动识别（输入时） ----------
@@ -1335,26 +2130,267 @@
     }
   }
 
+  // ---------- 单独加密：当前速记 / 便签 ----------
+  function currentSticky() {
+    var st = null;
+    state.stickies.forEach(function (x) { if (x.id === state.currentStickyId) st = x; });
+    return st;
+  }
+  function persistStickiesToast(msg) {
+    post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
+      if (r && r.updated) state.lastStickiesUpdated = r.updated;
+      renderStickyList(); updateLockBtn();
+      if (msg) toast(msg);
+    }).catch(function () { toast('保存失败，请稍后重试'); });
+  }
+  function toggleCurrentLock() {
+    if (state.appLocked) return;
+    if (state.currentStickyId) {
+      var st = currentSticky();
+      if (!st) return;
+      if (st.locked) {
+        if (state.stickyPasswords[st.id]) {
+          confirm('取消加密便签「' + st.name + '」？将移除密码保护，内容以明文保存。', function () {
+            delete state.stickyPasswords[st.id];
+            delete state.stickyLeftAt[st.id];
+            st.locked = false; st.cipher = '';
+            st.html = cleanEditorHtml();
+            st.text = editorPlainText();
+            st.updated = localIso();
+            state.savedSig = sigOf(st.html, st.text, false);
+            state.dirty = false;
+            setSaveState('已保存');
+            persistStickiesToast('已取消加密');
+          });
+        } else {
+          askPassword('解锁便签「' + st.name + '」', '请输入密码解锁', function (pwd) {
+            if (pwd === null) return;
+            try {
+              var d = decryptItem(pwd, st.cipher || '');
+              state.stickyPasswords[st.id] = pwd;
+              delete state.stickyLeftAt[st.id];
+              finishOpenStickyUI(st, d.html, null);
+              toast('已解锁');
+            } catch (e) { toast('密码错误，请重试'); }
+          });
+        }
+        return;
+      }
+      askNewPassword('加密便签「' + st.name + '」', function (pwd) {
+        if (!pwd) return;
+        var html = cleanEditorHtml(), text = editorPlainText();
+        try {
+          st.cipher = encryptItem(pwd, html, text);
+        } catch (e) { toast('加密失败：' + e.message); return; }
+        st.locked = true; st.html = ''; st.text = '';
+        st.updated = localIso();
+        state.savedSig = sigOf(html, text, true);
+        state.stickyPasswords[st.id] = pwd;
+        delete state.stickyLeftAt[st.id];
+        state.dirty = false;
+        setSaveState('已加密');
+        persistStickiesToast('已加密，之后打开需要输入密码');
+      });
+      return;
+    }
+    if (!state.current) return;
+    var key = state.current;
+    if (state.noteLocked) {
+      if (state.noteUnlocked) {
+        confirm('取消加密这篇速记？将移除密码保护，内容以明文保存。', function () {
+          if (state.current !== key) return;
+          state.noteLocked = false; state.noteUnlocked = false; state.notePassword = null;
+          delete state.notePasswords[key];
+          delete state.noteLeftAt[key];
+          state.dirty = true;
+          saveNow(); updateLockBtn();
+          toast('已取消加密');
+        });
+      } else {
+        api('/api/note?date=' + encodeURIComponent(key)).then(function (r) {
+          if (!r.locked) return;
+          unlockNoteLoop(key, r);
+        });
+      }
+      return;
+    }
+    askNewPassword('加密速记 ' + key, function (pwd) {
+      if (!pwd || state.current !== key) return;
+      var html = cleanEditorHtml(), text = editorPlainText();
+      try { encryptItem(pwd, html, text); } catch (e) { toast('加密失败：' + e.message); return; }
+      state.noteLocked = true; state.noteUnlocked = true; state.notePassword = pwd;
+      state.notePasswords[key] = pwd;
+      delete state.noteLeftAt[key];
+      state.dirty = true;
+      saveNow(); updateLockBtn();
+      toast('已加密，之后打开需要输入密码');
+    });
+  }
+
+  // ---------- 数据备份（.dnbak，与 Windows 端通用） ----------
+  function setBackupStatus(msg) {
+    var el = $('backupStatus');
+    if (el) el.textContent = msg || '';
+  }
+  function exportBackup() {
+    setBackupStatus('正在生成备份…');
+    api('/api/backup/export').then(function (data) {
+      if (!data || data.format !== 'dailynote-backup') throw new Error('备份数据无效');
+      var blob = new Blob([JSON.stringify(data)], { type: 'application/json;charset=utf-8' });
+      var d = new Date();
+      function pad(n) { return String(n).padStart(2, '0'); }
+      var fname = '每日速记备份_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '_' + pad(d.getHours()) + pad(d.getMinutes()) + '.dnbak';
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = fname;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+      setBackupStatus('已导出：' + fname + '（' + (data.notes || []).length + ' 篇速记、' + (data.stickies || []).length + ' 个便签）');
+      toast('备份已导出');
+    }).catch(function (e) { setBackupStatus('导出失败：' + e.message); toast('导出失败'); });
+  }
+  function importBackupFile(file) {
+    if (!file) return;
+    setBackupStatus('正在读取备份文件…');
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data;
+      try { data = JSON.parse(String(reader.result || '')); }
+      catch (e) { setBackupStatus('导入失败：文件不是有效的备份'); toast('备份文件无效'); return; }
+      if (!data || data.format !== 'dailynote-backup') { setBackupStatus('导入失败：不是每日速记备份文件'); toast('备份文件无效'); return; }
+      if (state.dirty) saveNow();
+      post('/api/backup/import', data).then(function (r) {
+        if (!r || !r.ok) throw new Error((r && r.error) || '导入失败');
+        setBackupStatus('导入完成：新增 ' + (r.added || 0) + ' 篇，更新 ' + (r.updated || 0) + ' 篇，跳过 ' + (r.skipped || 0) + ' 篇');
+        toast('备份导入完成');
+        return loadDates().then(function () {
+          renderDates();
+          return loadStickies();
+        }).then(function () {
+          if (state.currentStickyId) {
+            var st = currentSticky();
+            if (st) { openSticky(st.id); return; }
+          }
+          return switchDate(state.current || todayStr());
+        });
+      }).catch(function (e) { setBackupStatus('导入失败：' + e.message); toast('导入失败'); });
+    };
+    reader.readAsText(file, 'utf-8');
+  }
+
   // ---------- 设置 ----------
   function loadDataDir() {
     api('/api/data-dir').then(function (d) {
-      $('curDataDir').textContent = d.current || '默认目录';
-      $('curDataDir').title = d.current || '';
-      $('dataDirInput').value = d.path || '';
+      var label = d.private || d.current || '当前账号专属';
+      $('curDataDir').textContent = label;
+      $('curDataDir').title = label;
+      var share = d.share || '';
+      $('curShareDir').textContent = share ? (share + '（文件名前缀：' + (d.share_prefix || ((d.creator || '') + '_')) + '）') : '未启用';
+      $('curShareDir').title = share;
+      $('dataDirInput').value = d.share_base || '';
       var sel = $('dirSelect');
-      sel.innerHTML = '<option value="">（默认目录）</option>';
+      sel.innerHTML = '<option value="">（不启用共享同步）</option>';
       (d.dirs || []).forEach(function (dir) {
         var opt = document.createElement('option');
         opt.value = dir; opt.textContent = dir;
-        if (dir === d.current) opt.selected = true;
+        if (dir === d.share_base) opt.selected = true;
         sel.appendChild(opt);
       });
     });
+    api('/api/access-key').then(function (k) {
+      var el = $('curAccessKey');
+      if (!el) return;
+      if (k && k.key) {
+        el.textContent = k.key;
+        el.title = '本账号（' + (k.creator || '') + '）专属 24 位访问密钥；在 Windows 端 设置 → 存储 填写相同密钥后才会识别加载本账号的速记与便签';
+      } else {
+        el.textContent = '获取失败';
+      }
+    }).catch(function () {
+      var el = $('curAccessKey');
+      if (el) el.textContent = '获取失败';
+    });
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  function copyAccessKey() {
+    var el = $('curAccessKey');
+    var key = el ? (el.textContent || '').trim() : '';
+    if (!key || key === '加载中…' || key === '获取失败') { toast('密钥尚未加载，请稍后重试'); return; }
+    function done(ok) { toast(ok ? '已复制访问密钥，粘贴到 Windows 端 设置 → 存储 → 访问密钥' : '复制失败，请长按或手动选择复制'); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(key).then(function () { done(true); }).catch(function () { done(fallbackCopyText(key)); });
+    } else {
+      done(fallbackCopyText(key));
+    }
+  }
+  // ---------- 手机端设置：默认显示分组列表，点击分组进入详细设置 ----------
+  function buildSettingsIndex() {
+    var idx = $('settingsGroupIndex');
+    if (!idx) return;
+    idx.innerHTML = '<div class="set-index-head">设置</div>';
+    Array.prototype.forEach.call(document.querySelectorAll('#settingsPanel .set-group'), function (g) {
+      var key = g.getAttribute('data-group') || '';
+      var titleEl = g.querySelector('.set-group-title');
+      var title = titleEl ? titleEl.textContent.trim() : '';
+      var desc = g.getAttribute('data-desc') || '';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'set-index-item';
+      btn.setAttribute('data-group', key);
+      btn.innerHTML = '<span class="set-index-text"><span class="set-index-title">' + escapeHtml(title) +
+        '</span><span class="set-index-desc">' + escapeHtml(desc) + '</span></span><span class="set-index-arrow">›</span>';
+      btn.addEventListener('click', function () { haptic(8); showSettingsGroup(key); });
+      idx.appendChild(btn);
+    });
+  }
+  function applySettingsMobileView(mode, key) {
+    var panel = $('settingsPanel');
+    if (!panel) return;
+    panel.classList.toggle('mobile-index', mode === 'index');
+    panel.classList.toggle('mobile-detail', mode === 'detail');
+    Array.prototype.forEach.call(panel.querySelectorAll('.set-group'), function (g) {
+      g.classList.toggle('active-group', mode === 'detail' && g.getAttribute('data-group') === key);
+    });
+    if (mode === 'detail') {
+      var g = panel.querySelector('.set-group[data-group="' + key + '"]');
+      var t = g && g.querySelector('.set-group-title');
+      if ($('settingsDetailTitle')) $('settingsDetailTitle').textContent = t ? t.textContent.trim() : '';
+    }
+    var body = panel.querySelector('.modal-body');
+    if (body) body.scrollTop = 0;
+  }
+  function showSettingsGroup(key) {
+    state.settingsGroup = key;
+    applySettingsMobileView('detail', key);
+  }
+  function showSettingsIndex() {
+    state.settingsGroup = null;
+    applySettingsMobileView('index');
   }
   function openSettings() {
     renderRules();
     loadDataDir();
     applyTheme();
+    var amEl = $('autolockMinutes');
+    if (amEl) amEl.value = (state.settings && state.settings.autolock_minutes) || 5;
+    buildSettingsIndex();
+    // 手机端默认显示各分组，点击分组才进入详细设置；桌面端仍平铺展示全部分组
+    if (isNarrow()) showSettingsIndex();
+    else applySettingsMobileView('', null);
     var closeBtn = $('closeSettings');
     if (closeBtn) closeBtn.textContent = '✕';
     var panel = $('settingsPanel');
@@ -1371,8 +2407,9 @@
     mnavSettingsOpen = false;
     var hide = function () {
       panel.style.display = 'none';
-      panel.classList.remove('closing');
+      panel.classList.remove('closing', 'mobile-index', 'mobile-detail');
       state.settingsCloseTimer = null;
+      state.settingsGroup = null;
     };
     if (panel.style.display !== 'none' && isNarrow() && !instant) {
       // 手机端设置是一整页：先播放滑出动画再隐藏
@@ -1396,10 +2433,11 @@
     var p = $('dataDirInput').value.trim();
     return post('/api/data-dir', { path: p }).then(function (r) {
       if (!r || !r.ok) throw new Error((r && r.error) || '未知错误');
-      if (showToast !== false) toast('已切换数据目录');
+      if (state.settings) state.settings.share_dir = p;
+      if (showToast !== false) toast(p ? '共享同步文件夹已更新' : '已关闭共享同步');
       loadDataDir();
       state.dates = [];
-      // 切换目录后必须重绘日期列表，否则左侧还显示旧目录的记录
+      // 同步/切换后重绘日期列表
       return loadDates().then(renderDates);
     });
   }
@@ -1432,17 +2470,40 @@
     state.settings.theme = themeBtn ? themeBtn.getAttribute('data-v') : 'light';
     var iconBtn = document.querySelector('#iconSeg button.active');
     state.settings.icon_style = iconBtn ? iconBtn.getAttribute('data-v') : 'auto';
+    var stBtn = document.querySelector('#stickyStyleSeg button.active');
+    state.settings.sticky_style = stBtn ? stBtn.getAttribute('data-v') : 'list';
+    // 应用锁开关：之前保存时没读取「关闭/开启」分段按钮，导致点关闭后保存仍保持开启
+    var lkBtn = document.querySelector('#lockSeg button.active');
+    var lockOn = !!(lkBtn && lkBtn.getAttribute('data-v') === 'on');
+    if (lockOn && state.settings.app_lock_hash) {
+      state.settings.app_lock_enabled = true;
+    } else {
+      state.settings.app_lock_enabled = false;
+      if (!lockOn) {
+        // 关闭应用锁时一并清除 PIN，之后重新开启需重新设置
+        state.settings.app_lock_salt = '';
+        state.settings.app_lock_hash = '';
+      }
+    }
+    var amEl = $('autolockMinutes');
+    var am = parseInt(amEl ? amEl.value : '5', 10);
+    if (isNaN(am)) am = 5;
+    if (am < 1) am = 1;
+    if (am > 1440) am = 1440;
+    if (amEl) amEl.value = am;
+    state.settings.autolock_minutes = am;
     state.settings.paper_color = $('paperColor').value;
     state.settings.default_font = $('defaultFont') ? $('defaultFont').value : '';
     // 数据目录也随「保存设置」一起提交：用户改了路径后习惯点底部的保存按钮，
     // 之前只保存主题/规则不提交目录，导致选了路径却不生效。
     var dirP = $('dataDirInput').value.trim();
     post('/api/settings', state.settings).then(function () {
-      if (dirP !== (state.settings.data_dir || '')) {
+      if (dirP !== (state.settings.share_dir || '')) {
         return applyDataDir(false);
       }
     }).then(function () {
       applyTheme();
+      renderStickyList();
       closeSettings();
       toast('设置已保存');
     }).catch(function (e) {
@@ -1487,6 +2548,7 @@
     // 窗口尺寸变化：宽窄切换时同步默认状态
     var onResize = function () {
       setSidebarCollapsed(isNarrow());
+      renderStickyList();
       if (isNarrow()) {
         if (!document.body.getAttribute('data-mtab')) document.body.setAttribute('data-mtab', state.mtab || 'notes');
         setTimeout(function () { positionNavIndicator(); }, 80);
@@ -1502,7 +2564,7 @@
   // ---------- 手机端底部悬浮玻璃导航 ----------
   var mnavSettingsOpen = false;
   var lastNavKey = null;
-  // 触觉反馈：Android / Chrome 与部分 WebView 支持 navigator.vibrate；iOS Safari 无此 API 时静默忽略
+  // 触觉反馈：部分手机浏览器 / WebView 支持 navigator.vibrate，不支持时静默忽略
   function haptic(ms) {
     try { if (navigator.vibrate) navigator.vibrate(ms || 8); } catch (e) { }
   }
@@ -1534,15 +2596,38 @@
   function applyMobileTab(tab, opts) {
     opts = opts || {};
     if (tab !== 'notes' && tab !== 'stickies' && tab !== 'sticky-edit' && tab !== 'dates') tab = 'notes';
-    if (tab === 'sticky-edit' && !state.currentStickyId) tab = 'stickies';
+    if (tab === 'stickies') {
+      if (state.mtab === 'sticky-edit') {
+        // 正在编辑便签时再点底部「便签」→ 回到便签列表
+        state.stickyView = 'list';
+      } else if (state.stickyView === 'edit' && state.rememberedStickyId) {
+        var hit = null;
+        state.stickies.forEach(function (x) { if (x.id === state.rememberedStickyId) hit = x; });
+        if (hit) {
+          // 从其它页面返回便签：自动回到上次选中的便签，不用重新选择
+          openSticky(hit.id);
+          return;
+        }
+      }
+    }
+    if (tab === 'sticky-edit' && !state.currentStickyId) {
+      if (state.rememberedStickyId && state.stickyView === 'edit') {
+        var hit2 = null;
+        state.stickies.forEach(function (x) { if (x.id === state.rememberedStickyId) hit2 = x; });
+        if (hit2) { openSticky(hit2.id); return; }
+      }
+      tab = 'stickies';
+    }
     // 从便签编辑回到「速记」：恢复按日期显示当前笔记，不能继续显示便签内容
     if (tab === 'notes' && state.currentStickyId && !opts.keepSticky) {
       switchDate(state.current || todayStr());
     }
+    // 手机端切到其它页面（速记 / 便签列表 / 其它）也视为离开当前速记/便签
+    if (isNarrow() && tab !== 'sticky-edit' && state.mtab !== tab) markCurrentLeft();
     state.mtab = tab;
     document.body.setAttribute('data-mtab', tab);
     if (tab !== 'notes') hideContextMenu();
-    if (tab === 'stickies') renderStickyList();
+    if (tab === 'stickies') { state.stickyView = 'list'; renderStickyList(); }
     positionNavIndicator(tab);
   }
   function setMobileTab(tab) {
@@ -1593,23 +2678,68 @@
     var openDates = $('openDatesBtn');
     if (openDates) openDates.addEventListener('click', function () { haptic(8); openDatesSheet(); });
     var backStickies = $('backStickiesBtn');
-    if (backStickies) backStickies.addEventListener('click', function () { haptic(8); setMobileTab('stickies'); });
+    if (backStickies) backStickies.addEventListener('click', function () { haptic(8); state.stickyView = 'list'; setMobileTab('stickies'); });
     var backDates = $('datesBackBtn');
     if (backDates) backDates.addEventListener('click', function () { haptic(8); setMobileTab('notes'); });
     positionNavIndicator(state.mtab || 'notes');
-    // 软键盘弹出时隐藏底部导航，避免悬在键盘上方
-    if (window.visualViewport) {
-      var onVv = function () {
-        var kb = window.innerHeight - window.visualViewport.height > 140;
-        document.body.classList.toggle('kb-open', isNarrow() && kb);
-        if (!kb && isNarrow()) positionNavIndicator();
+    // 手机端软键盘适配（安卓与 iPhone 统一）：
+    // 安卓 WebView / resizes-content 会直接把布局视口压矮（innerHeight 变小），iPhone 只缩 visualViewport；
+    // 因此同时用「输入框聚焦 + 视口高度差 + 横竖屏基线」判断键盘态，键盘态下隐藏底部导航与顶栏、页面高度贴合可视区，
+    // 避免导航被顶到键盘上方挤压编辑区。
+    (function () {
+      var baseH = Math.max(window.innerHeight || 0, window.visualViewport ? window.visualViewport.height : 0);
+      var raf = 0;
+      var isEditable = function (el) {
+        if (!el) return false;
+        if (el.isContentEditable) return true;
+        var tag = (el.tagName || '').toLowerCase();
+        if (tag === 'textarea') return true;
+        if (tag === 'input') {
+          var t = (el.getAttribute('type') || 'text').toLowerCase();
+          return ['text', 'search', 'number', 'password', 'email', 'url', 'tel'].indexOf(t) >= 0;
+        }
+        return false;
       };
-      window.visualViewport.addEventListener('resize', onVv);
+      var coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+      var syncKb = function () {
+        raf = 0;
+        var vv = window.visualViewport;
+        var ih = window.innerHeight || 0;
+        var vh = vv ? vv.height : ih;
+        if (!isNarrow()) {
+          document.body.classList.remove('kb-open');
+          document.documentElement.style.removeProperty('--app-h');
+          baseH = Math.max(ih, vh);
+          return;
+        }
+        if (ih > baseH && !document.body.classList.contains('kb-open')) baseH = ih;
+        var vvDiff = ih - vh;          // iPhone / Chrome（只缩小可视视口）
+        var layoutShrink = baseH - ih; // 安卓 WebView（压缩布局视口）
+        var focused = isEditable(document.activeElement);
+        var kb = vvDiff > 140 || (focused && (layoutShrink > 100 || (coarse && vvDiff > 60)));
+        document.body.classList.toggle('kb-open', kb);
+        if (kb) document.documentElement.style.setProperty('--app-h', Math.max(200, Math.round(vh)) + 'px');
+        else document.documentElement.style.removeProperty('--app-h');
+        if (!kb) positionNavIndicator();
+      };
+      var scheduleKb = function () { if (!raf) raf = window.requestAnimationFrame(syncKb); };
+      window.addEventListener('resize', scheduleKb);
       window.addEventListener('orientationchange', function () {
-        setTimeout(function () { positionNavIndicator(); }, 280);
+        setTimeout(function () {
+          baseH = Math.max(window.innerHeight || 0, window.visualViewport ? window.visualViewport.height : 0);
+          syncKb();
+          positionNavIndicator();
+        }, 320);
       });
-    }
-    window.addEventListener('resize', function () { if (isNarrow()) positionNavIndicator(); });
+      document.addEventListener('focusin', scheduleKb, true);
+      document.addEventListener('focusout', function () { setTimeout(scheduleKb, 60); }, true);
+      window.addEventListener('blur', function () { setTimeout(scheduleKb, 80); });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', scheduleKb);
+        window.visualViewport.addEventListener('scroll', scheduleKb);
+      }
+      syncKb();
+    })();
   }
 
   // ---------- 速记笔记 / 便签分组折叠（带动画） ----------
@@ -1645,10 +2775,8 @@
     editor.addEventListener('compositionstart', function () { state.composing = true; });
     editor.addEventListener('compositionend', function () {
       state.composing = false;
-      // 中文上屏后补一次重排（合成期间被跳过），同样保持光标不动
-      var caret = getCaretGlobalOffset();
-      renumberEditor();
-      if (caret >= 0) setCaretGlobalOffset(caret);
+      // 中文上屏后补一次重排（合成期间被跳过），同样按所在行保持光标不动
+      renumberKeepingCaret();
       scheduleUndoCommit();
       scheduleSave(); updateCounts();
     });
@@ -1662,18 +2790,17 @@
       }
       if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); doRedo(); return; }
       if (e.key === 'Enter') handleEnter(e);
+      if (e.key === 'Backspace') handleBackspace(e);
       if ((e.ctrlKey || e.metaKey) && k === 'b') { e.preventDefault(); document.execCommand('bold'); scheduleUndoCommit(); syncFormatButtons(); }
       if ((e.ctrlKey || e.metaKey) && k === 'u') { e.preventDefault(); document.execCommand('underline'); scheduleUndoCommit(); syncFormatButtons(); }
       if ((e.ctrlKey || e.metaKey) && k === 's') { e.preventDefault(); saveNow(); }
     });
     editor.addEventListener('input', function () {
       if (state.applyingUndo || state.applyingRemote) return;
-      // 删除行后自动递减：输入/删除时做一次全文重排，但保持光标位置不动。
+      // 删除行后自动递减：输入/删除时做一次全文重排，但按所在行保持光标位置不动。
       // 输入法合成期间跳过，避免打断；合成结束后由 compositionend 补一次。
       if (!state.composing) {
-        var caret = getCaretGlobalOffset();
-        renumberEditor();
-        if (caret >= 0) setCaretGlobalOffset(caret);
+        renumberKeepingCaret();
       }
       scheduleUndoCommit();
       scheduleSave(); updateCounts();
@@ -1711,8 +2838,10 @@
     });
     $('settingsBtn').addEventListener('click', openSettings);
     $('closeSettings').addEventListener('click', function () { haptic(8); closeSettings(); });
+    $('settingsBackBtn').addEventListener('click', function () { haptic(8); showSettingsIndex(); });
     $('saveSettings').addEventListener('click', function () { haptic(12); saveSettings(); });
     $('applyDataDir').addEventListener('click', applyDataDir);
+    if ($('copyAccessKey')) $('copyAccessKey').addEventListener('click', copyAccessKey);
     $('dirSelect').addEventListener('change', function () { $('dataDirInput').value = this.value; });
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -1735,13 +2864,14 @@
     });
 
     $('linkBtn').addEventListener('click', function () {
-      var url = prompt('输入网址或邮箱：');
-      if (!url) return;
-      url = url.trim();
-      var href = /^https?:\/\//i.test(url) ? url : (/^www\./i.test(url) ? 'https://' + url : (/@/.test(url) ? 'mailto:' + url : 'https://' + url));
-      var a = document.createElement('a');
-      a.href = href; a.textContent = url; a.target = '_blank'; a.rel = 'noopener';
-      insertNode(a); scheduleSave(); updateCounts();
+      askPrompt({ title: '插入链接', label: '输入网址或邮箱：', placeholder: 'https://example.com 或 name@example.com' }, function (url) {
+        if (!url) return;
+        url = url.trim();
+        var href = /^https?:\/\//i.test(url) ? url : (/^www\./i.test(url) ? 'https://' + url : (/@/.test(url) ? 'mailto:' + url : 'https://' + url));
+        var a = document.createElement('a');
+        a.href = href; a.textContent = url; a.target = '_blank'; a.rel = 'noopener';
+        insertNode(a); scheduleUndoCommit(); scheduleSave(); updateCounts();
+      });
     });
     $('clearBtn').addEventListener('click', function () {
       confirm('确定清空当天的全部内容吗？此操作不可撤销。', function () {
@@ -1773,6 +2903,81 @@
     });
     $('newStickyBtn').addEventListener('click', newSticky);
 
+    // 通用输入弹窗
+    $('promptClose').addEventListener('click', function () { closePrompt(null); });
+    $('promptCancel').addEventListener('click', function () { closePrompt(null); });
+    $('promptOk').addEventListener('click', submitPrompt);
+    $('promptInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); submitPrompt(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closePrompt(null); }
+    });
+
+    // 应用锁
+    $('lockNowBtn').addEventListener('click', function () {
+      if (state.settings && state.settings.app_lock_enabled && state.settings.app_lock_hash) showAppLock();
+    });
+    $('appLockBtn').addEventListener('click', tryAppUnlock);
+    $('appLockInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); tryAppUnlock(); }
+    });
+    $('setPinBtn').addEventListener('click', function () { haptic(8); setAppPinFlow(); });
+    document.querySelectorAll('#lockSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('#lockSeg button').forEach(function (x) { x.classList.remove('active'); });
+        b.classList.add('active');
+        if (b.getAttribute('data-v') === 'on' && !(state.settings && state.settings.app_lock_hash)) {
+          setAppPinFlow();
+        }
+      });
+    });
+
+    // 便签样式分段按钮（即时预览）
+    document.querySelectorAll('#stickyStyleSeg button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        document.querySelectorAll('#stickyStyleSeg button').forEach(function (x) { x.classList.remove('active'); });
+        b.classList.add('active');
+        if (state.settings) {
+          state.settings.sticky_style = b.getAttribute('data-v') || 'list';
+          renderStickyList();
+        }
+      });
+    });
+
+    // 单篇加密 / 音频 / 备份
+    $('noteLockBtn').addEventListener('click', function () { haptic(8); toggleCurrentLock(); });
+    $('audioBtn').addEventListener('click', function () { $('audioFileInput').click(); });
+    $('audioFileInput').addEventListener('change', function () {
+      var f = this.files && this.files[0];
+      this.value = '';
+      if (!f) return;
+      // 部分手机浏览器 / 特殊格式（wma、opus 等）拿不到 audio/* MIME（type 为空或 octet-stream），
+      // 改为同时按扩展名兜底识别并补出 MIME，保证写入的 data URI 是 data:audio/...，
+      // 否则 Windows 端 / 其它端回读时会当成未知附件而显示不出来。
+      var AUDIO_MIME = { mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', m4b: 'audio/mp4',
+        ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', flac: 'audio/flac',
+        aac: 'audio/aac', wma: 'audio/x-ms-wma', webm: 'audio/webm' };
+      var extMatch = /\.([a-z0-9]+)$/i.exec(f.name || '');
+      var ext = extMatch ? extMatch[1].toLowerCase() : '';
+      var audioMime = /^audio\//i.test(f.type || '') ? f.type : (AUDIO_MIME[ext] || '');
+      if (!audioMime) { toast('请选择音频文件'); return; }
+      if (f.size > 20 * 1024 * 1024) { toast('音频文件过大（最大 20MB）'); return; }
+      var blob = (f.type === audioMime) ? f : new Blob([f], { type: audioMime });
+      var reader = new FileReader();
+      reader.onload = function () {
+        try { insertAudioSpan(String(reader.result || ''), f.name || '音频'); }
+        catch (e) { toast('插入音频失败：' + e.message); }
+      };
+      reader.onerror = function () { toast('读取音频失败'); };
+      reader.readAsDataURL(blob);
+    });
+    $('exportBackupBtn').addEventListener('click', exportBackup);
+    $('importBackupBtn').addEventListener('click', function () { $('importBackupFile').click(); });
+    $('importBackupFile').addEventListener('change', function () {
+      var f = this.files && this.files[0];
+      this.value = '';
+      if (f) importBackupFile(f);
+    });
+
     $('confirmCancel').addEventListener('click', function () { $('confirmPanel').style.display = 'none'; });
     $('confirmOk').addEventListener('click', function () {
       $('confirmPanel').style.display = 'none';
@@ -1785,6 +2990,15 @@
 
     // 离开前保存
     window.addEventListener('beforeunload', function () { if (state.dirty) saveNow(); });
+    // iOS / 移动端从后台切走或关闭页面时，再补一次立即保存
+    window.addEventListener('pagehide', function () { if (state.dirty) saveNow(); });
+
+    // 离开后自动锁定：切到后台/其它应用视为离开；回到前台时超时则已锁回占位
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { if (state.dirty) saveNow(); markCurrentLeft(); }
+      else resumeFromAway();
+    });
+    state.autoLockTimer = setInterval(pruneItemPasswords, 5000);
 
     // 跟随系统主题变化
     if (window.matchMedia) {
@@ -1800,6 +3014,7 @@
     api('/api/settings').then(function (s) {
       state.settings = s;
       applyTheme();
+      if (s.app_lock_enabled && s.app_lock_hash) showAppLock();
       return Promise.all([loadDates(), loadStickies()]);
     }).then(function () {
       switchDate(todayStr());
@@ -1811,7 +3026,14 @@
                     toggleCalendar: toggleCalendar, setSectionCollapsed: setSectionCollapsed,
                     setMobileTab: setMobileTab, openDatesSheet: openDatesSheet, positionNavIndicator: positionNavIndicator,
                     openSettingsFromNav: openSettingsFromNav, closeSettings: closeSettings,
-                    deleteNoteItem: deleteNoteItem, openMoveTime: openMoveTime, doMoveTime: doMoveTime };
+                    deleteNoteItem: deleteNoteItem, openMoveTime: openMoveTime, doMoveTime: doMoveTime,
+                    handleEnter: handleEnter, handleBackspace: handleBackspace,
+                    toggleCurrentLock: toggleCurrentLock, askPrompt: askPrompt, submitPrompt: submitPrompt,
+                    exportBackup: exportBackup, insertAudioSpan: insertAudioSpan,
+                    showAppLock: showAppLock, hideAppLock: hideAppLock, tryAppUnlock: tryAppUnlock,
+                    renderStickyList: renderStickyList, setAppPinFlow: setAppPinFlow,
+                    showSettingsIndex: showSettingsIndex, showSettingsGroup: showSettingsGroup,
+                    pruneItemPasswords: pruneItemPasswords, markCurrentLeft: markCurrentLeft };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

@@ -1,5 +1,5 @@
 ﻿#define MyAppName "每日速记"
-#define MyAppVersion "1.0.9-5"
+#define MyAppVersion "1.0.10"
 #define MyAppPublisher "少年如故"
 #define MyAppURL "https://github.com/Hxv1999/DailyNoteWPF"
 #define MyAppExeName "每日速记.exe"
@@ -10,8 +10,8 @@ AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
-; 安装包显示版本为 1.0.9-5；文件属性里的数值版本仍用四段数字
-VersionInfoVersion=1.0.9.5
+; 安装包显示版本为 1.0.10；文件属性里的数值版本仍用四段数字
+VersionInfoVersion=1.0.10.0
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}/issues
@@ -22,7 +22,7 @@ DefaultGroupName={#MyAppName}
 UsePreviousAppDir=yes
 AllowNoIcons=yes
 OutputDir=installer
-OutputBaseFilename=每日速记_1.0.9-5_安装包
+OutputBaseFilename=每日速记_1.0.10_安装包
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max

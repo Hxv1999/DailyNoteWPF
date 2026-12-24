@@ -9,7 +9,7 @@ namespace DailyNote
     public partial class App : Application
     {
         private static Mutex singleInstanceMutex;
-        private const string MutexName = @"Local\DailyNoteWPF_SingleInstance_9F3C2A";
+        private const string MutexName = @"Local\DailyNoteWPF_SingleInstance_9F3C2A_TEST";
         private const string WindowTitle = "每日速记";
 
         protected override void OnStartup(StartupEventArgs e)

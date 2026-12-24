@@ -8,6 +8,9 @@
         WindowStartupLocation="CenterScreen"
         Background="Transparent" FontFamily="{StaticResource AppFont}"
         Icon="app.ico"
+        AllowDrop="True"
+        PreviewDragOver="Main_PreviewDragOver"
+        PreviewDrop="Main_PreviewDrop"
         FocusVisualStyle="{x:Null}">
     <Grid>
         <Border x:Name="rootBorder" CornerRadius="10" BorderThickness="1"
@@ -34,7 +37,10 @@
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"
                                     VerticalAlignment="Center" Margin="0,0,6,0">
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.9-5"
+                            <Button x:Name="lockAppBtn" Style="{StaticResource CaptionBtn}" Content="锁屏" FontSize="11"
+                                    Visibility="Collapsed" ToolTip="立即锁定应用"
+                                    shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="LockAppBtn_Click"/>
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.10"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -116,6 +122,9 @@
                                 Margin="0,0,1,0" ToolTip="下划线（Ctrl+U）" Click="UnderlineBtn_Click">
                             <TextBlock Text="U" FontSize="13" TextDecorations="Underline"/>
                         </Button>
+                        <Button x:Name="audioBtn" Style="{StaticResource ToolBtn}" Content="🎵" FontSize="12"
+                                Padding="4,2" Margin="0,0,1,0" ToolTip="插入音频（播放 / 拖动进度）"
+                                Click="AudioBtn_Click"/>
                         <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
                         <Button x:Name="fontColorBtn" Style="{StaticResource ToolBtn}" Padding="5,2" Margin="1,0,2,0"
                                 ToolTip="字体颜色" Click="FontColorBtn_Click">
@@ -140,6 +149,10 @@
                                       StrokeThickness="1.1" Margin="5,1,0,0" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
+                        <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
+                        <Button x:Name="lockItemBtn" Style="{StaticResource ToolBtn}" Content="🔒" FontSize="12"
+                                Padding="4,2" Margin="0,0,1,0" ToolTip="给当前速记 / 便签单独加密"
+                                Click="LockItemBtn_Click"/>
                     </StackPanel>
                 </Border>
 
@@ -260,6 +273,7 @@
                     <!-- 笔记本编辑区（富文本：图片 / 超链接） -->
                     <RichTextBox x:Name="noteBox" Grid.Column="2"
                              AcceptsReturn="True"
+                             IsDocumentEnabled="True"
                              Background="Transparent" BorderThickness="0"
                              Foreground="{DynamicResource NoteText}"
                              CaretBrush="{DynamicResource NoteText}"
@@ -366,5 +380,27 @@
         <!-- 提示条 -->
         <TextBlock x:Name="toast" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                    Margin="0,0,0,10" FontSize="11" Foreground="{DynamicResource AccentText}" Opacity="0"/>
+
+        <!-- 应用锁遮罩 -->
+        <Grid x:Name="appLockCover" Visibility="Collapsed" Panel.ZIndex="100"
+              Background="{DynamicResource LockBg}">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="260">
+                <Image x:Name="appLockLogo" Source="app_logo.png" Width="64" Height="64" Margin="0,0,0,12"/>
+                <TextBlock Text="每日速记已锁定" FontSize="17" FontWeight="Bold"
+                           Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                <TextBlock Text="请输入 PIN 码解锁" FontSize="11.5"
+                           Foreground="{DynamicResource TextMuted}" HorizontalAlignment="Center" Margin="0,0,0,14"/>
+                <PasswordBox x:Name="lockPinBox" Height="38" FontSize="18" Padding="10,6"
+                             HorizontalContentAlignment="Center" MaxLength="8"
+                             Background="{DynamicResource CardBg}" Foreground="{DynamicResource TextPrimary}"
+                             BorderBrush="{DynamicResource SoftBorder}" BorderThickness="1"
+                             KeyDown="LockPinBox_KeyDown"/>
+                <TextBlock x:Name="lockErrText" FontSize="11" Foreground="{DynamicResource Danger}"
+                           HorizontalAlignment="Center" MinHeight="18" Margin="0,6,0,2"/>
+                <Button x:Name="lockUnlockBtn" Content="解 锁" Height="36" Margin="0,4,0,0"
+                        Background="{DynamicResource Accent}" Foreground="White" BorderThickness="0"
+                        FontSize="13" Cursor="Hand" Click="LockUnlockBtn_Click"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

@@ -58,6 +58,9 @@
                              Background="{DynamicResource CardBg}" Foreground="{DynamicResource TextPrimary}"
                              CaretBrush="{DynamicResource TextPrimary}"
                              BorderBrush="{DynamicResource SoftBorder}" BorderThickness="1"/>
+                    <PasswordBox x:Name="pwdBox" FontSize="13" Padding="8,6" Height="34" Visibility="Collapsed"
+                                 Background="{DynamicResource CardBg}" Foreground="{DynamicResource TextPrimary}"
+                                 BorderBrush="{DynamicResource SoftBorder}" BorderThickness="1"/>
                 </StackPanel>
                 <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right"

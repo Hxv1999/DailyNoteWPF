@@ -349,7 +349,13 @@ namespace DailyNote
                 sb.Append("<p>");
                 foreach (Inline inl in p.Inlines)
                 {
-                    if (inl is InlineUIContainer iuc && iuc.Child is Image img)
+                    if (inl is InlineUIContainer iuc && iuc.Child is AudioBar ab)
+                    {
+                        sb.Append("<span class=\"dn-audio\" contenteditable=\"false\" data-src=\"")
+                          .Append(ab.DataUri).Append("\" data-name=\"")
+                          .Append(WebUtility.HtmlEncode(ab.AudioName)).Append("\"></span>");
+                    }
+                    else if (inl is InlineUIContainer iucImg && iucImg.Child is Image img)
                     {
                         string uri = ImageSourceToDataUri(img.Source);
                         if (uri != null) sb.Append("<img src=\"").Append(uri).Append("\" />");
@@ -561,7 +567,8 @@ namespace DailyNote
         }
 
         private static readonly Regex InlineRe = new Regex(
-            @"(?is)<img\b[^>]*src\s*=\s*""(?<img>[^""]+)""[^>]*/?>|" +
+            @"(?is)<span\b(?<audioattrs>[^>]*\bclass\s*=\s*""[^""]*\bdn-audio\b[^""]*""[^>]*)>.*?</span>|" +
+            @"<img\b[^>]*src\s*=\s*""(?<img>[^""]+)""[^>]*/?>|" +
             @"<a\b[^>]*href\s*=\s*""(?<href>[^""]+)""[^>]*>(?<atext>.*?)</a>|" +
             @"<span\b[^>]*style\s*=\s*""(?<style>[^""]*)""[^>]*>(?<stext>.*?)</span>|" +
             @"<font\b(?<fontattrs>[^>]*)>(?<ftext>.*?)</font>|" +
@@ -570,11 +577,40 @@ namespace DailyNote
             @"<u\b[^>]*>(?<u>.*?)</u>|" +
             @"(?<br><br\s*/?>)|(?<text>[^<]+)", RegexOptions.Compiled);
 
+        private static bool IsAudioExt(string ext)
+        {
+            switch ((ext ?? "").ToLowerInvariant())
+            {
+                case ".mp3": case ".wav": case ".ogg": case ".oga": case ".opus":
+                case ".m4a": case ".m4b": case ".webm": case ".flac": case ".aac":
+                case ".wma":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         private static void ParseInlineHtml(string body, Paragraph p)
         {
             foreach (Match m in InlineRe.Matches(body))
             {
-                if (m.Groups["img"].Success)       // <img src="data:...">
+                if (m.Groups["audioattrs"].Success)
+                {
+                    string attrs = m.Groups["audioattrs"].Value;
+                    string src = HtmlAttrValue(attrs, "data-src");
+                    string nm = HtmlAttrValue(attrs, "data-name");
+                    string audioName = WebUtility.HtmlDecode(string.IsNullOrEmpty(nm) ? "音频" : nm);
+                    // 兼容 data:audio/... 以及 MIME 丢失后写成 data:application/octet-stream 但文件名是音频扩展名的旧数据
+                    if (!string.IsNullOrEmpty(src) && (src.StartsWith("data:audio/", StringComparison.OrdinalIgnoreCase)
+                        || (src.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && IsAudioExt(System.IO.Path.GetExtension(audioName)))))
+                    {
+                        var bar = new AudioBar(src, audioName);
+                        var ic = new InlineUIContainer(bar);
+                        bar.BindContainer(ic);
+                        p.Inlines.Add(ic);
+                    }
+                }
+                else if (m.Groups["img"].Success)       // <img src="data:...">
                 {
                     var bi = DataUriToBitmapImage(m.Groups["img"].Value);
                     if (bi != null)
@@ -635,6 +671,15 @@ namespace DailyNote
                     if (!string.IsNullOrEmpty(t)) p.Inlines.Add(new Run(t));
                 }
             }
+        }
+
+        /// <summary>读取 HTML 标签属性值（双引号 / 单引号）。</summary>
+        private static string HtmlAttrValue(string attrs, string name)
+        {
+            if (string.IsNullOrEmpty(attrs)) return "";
+            var m = Regex.Match(attrs, @"(?i)\b" + Regex.Escape(name) + @"\s*=\s*(?:""([^""]*)""|'([^']*)')");
+            if (!m.Success) return "";
+            return m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
         }
 
         private static BitmapImage DataUriToBitmapImage(string src)

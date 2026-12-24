@@ -35,6 +35,8 @@ namespace DailyNote
             public string default_font { get; set; } = "";           // 编辑器默认字体；空表示跟随系统默认（微软雅黑 UI）
             public bool minimize_to_tray { get; set; } = true;      // 最小化时缩到右下角系统托盘
             public string data_folder { get; set; } = "";            // 为空表示默认子文件夹（安装目录下「每日速记数据」）
+            public string sync_creator { get; set; } = "";           // 同步账号（创建人，对应飞牛用户名）；按访问密钥自动识别后用于文件名前缀
+            public string sync_key { get; set; } = "";               // 访问密钥（24 位，飞牛端 设置 → 数据 中显示）；只有密钥一致的速记/便签才会识别加载
             // 主窗口上次几何状态；left/top 为 null 表示居中，宽高为 0 表示使用 XAML 默认值
             public double? window_left { get; set; }
             public double? window_top { get; set; }
@@ -44,6 +46,19 @@ namespace DailyNote
             // 多套自定义编号规则 + 当前启用的索引
             public List<NumberRule> number_rules { get; set; } = NumberRule.DefaultRules();
             public int active_rule { get; set; } = 0;
+            // 应用锁（PIN 哈希：sha256(salt + ":" + pin)）与飞牛端 settings 互通字段
+            public bool app_lock_enabled { get; set; } = false;
+            public string app_lock_salt { get; set; } = "";
+            public string app_lock_hash { get; set; } = "";
+            // 离开便签/速记后自动重新锁定的时间（分钟，最小 1，默认 5）；飞牛端 settings 互通字段
+            public int autolock_minutes { get; set; } = 5;
+
+            /// <summary>规范化自动锁定时长：非法值回退 5，最小 1 分钟，最大 1440 分钟。</summary>
+            public static int NormalizeAutoLock(int v)
+            {
+                if (v <= 0) return 5;
+                return Math.Max(1, Math.Min(1440, v));
+            }
 
             /// <summary>取得当前启用的编号规则（越界时回退到第一条）。</summary>
             public NumberRule ActiveRule()
@@ -56,7 +71,318 @@ namespace DailyNote
         }
 
         public static string Dir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
-        public static string SettingsPath { get { return Path.Combine(Dir, "settings.json"); } }
+
+        /// <summary>当前运行使用的设置（供不带 Settings 参数的读写方法写入/校验创建人）。</summary>
+        public static Settings ActiveSettings { get; set; }
+
+        public static string NormalizeCreator(string v) { return (v ?? "").Trim(); }
+
+        public static string NormalizeKey(string v) { return (v ?? "").Trim(); }
+
+        /// <summary>访问密钥格式：24 位字母数字（与飞牛端生成的强密钥一致）。</summary>
+        public static bool IsValidSyncKey(string key)
+        {
+            key = NormalizeKey(key);
+            if (key.Length != 24) return false;
+            foreach (char ch in key)
+            {
+                bool ok = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9');
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        private const string SyncKeySalt = "DailyNote.SyncKey.2026";
+
+        /// <summary>.hx 内 key 字段的密钥指纹：sha256(SyncKeySalt + ":" + 密钥) 前 32 位十六进制（与飞牛端一致，不存明文）。</summary>
+        public static string KeyVerifier(string key)
+        {
+            key = NormalizeKey(key);
+            if (key.Length == 0) return "";
+            return DnCrypto.Sha256Hex(SyncKeySalt + ":" + key).Substring(0, 32);
+        }
+
+        /// <summary>取设置（为空时取当前活动设置）对应的密钥指纹。</summary>
+        public static string KeyVerifierFor(Settings s)
+        {
+            string key = s != null ? s.sync_key : (ActiveSettings != null ? ActiveSettings.sync_key : "");
+            return KeyVerifier(key);
+        }
+
+        private static bool KeyMatches(string fileKey)
+        {
+            fileKey = (fileKey ?? "").Trim();
+            if (fileKey.Length == 0) return true;   // 旧版文件没有 key 字段：兼容读取，飞牛端同步时会补写
+            string expect = KeyVerifierFor(null);
+            return expect.Length > 0 && string.Equals(fileKey, expect, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>按访问密钥在数据文件夹中扫描 .hx，识别所属创建人（同步账号）。</summary>
+        public class KeyCheckResult
+        {
+            public string creator = "";
+            public int matched;
+            public int legacy;
+            public int mismatched;
+            public string error = "";
+        }
+
+        public static KeyCheckResult CheckKeyInFolder(Settings s)
+        {
+            var res = new KeyCheckResult();
+            string expect = KeyVerifierFor(s);
+            if (expect.Length == 0) return res;
+            try
+            {
+                string dir = GetDataFolder(s);
+                if (!Directory.Exists(dir)) return res;
+                foreach (string path in Directory.EnumerateFiles(dir, "*.hx"))
+                {
+                    string content;
+                    try { content = File.ReadAllText(path, Encoding.UTF8); } catch { continue; }
+                    string[] lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (lines.Length >= 2 && lines[0] == HxCrypto.Magic)
+                    {
+                        // HXNOTE2 加密文件：只看明文头里的密钥指纹（不触发 PBKDF2 解密）
+                        if (!HxCrypto.TryReadHeader(content, out var hdr)) continue;
+                        string fk = (hdr.key ?? "").Trim();
+                        string fc = NormalizeCreator(hdr.creator);
+                        if (fk.Length == 0) { res.legacy++; continue; }
+                        if (string.Equals(fk, expect, StringComparison.OrdinalIgnoreCase))
+                        {
+                            res.matched++;
+                            if (res.creator.Length == 0 && fc.Length > 0) res.creator = fc;
+                        }
+                        else res.mismatched++;
+                        continue;
+                    }
+                    var d = HxDecode(path, s);
+                    if (d == null) continue;
+                    string k;
+                    d.TryGetValue("key", out k);
+                    k = (k ?? "").Trim();
+                    if (k.Length == 0) { res.legacy++; continue; }
+                    if (string.Equals(k, expect, StringComparison.OrdinalIgnoreCase))
+                    {
+                        res.matched++;
+                        if (res.creator.Length == 0)
+                        {
+                            string co;
+                            d.TryGetValue("creator", out co);
+                            res.creator = NormalizeCreator(co);
+                        }
+                    }
+                    else res.mismatched++;
+                }
+            }
+            catch (Exception ex) { res.error = ex.Message; }
+            return res;
+        }
+
+        /// <summary>按访问密钥自动识别同步账号（创建人）；未识别到返回空串。</summary>
+        public static string DetectCreatorByKey(Settings s)
+        {
+            try
+            {
+                var r = CheckKeyInFolder(s);
+                return r.matched > 0 && !string.IsNullOrEmpty(r.creator) ? r.creator : "";
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>当前应写入 .hx 的创建人：优先传入设置，其次当前活动设置。</summary>
+        public static string CreatorFor(Settings s)
+        {
+            string c = NormalizeCreator(s != null ? s.sync_creator : (ActiveSettings != null ? ActiveSettings.sync_creator : ""));
+            return c;
+        }
+
+        public static string CreatorFolderName(string creator)
+        {
+            string c = NormalizeCreator(creator);
+            if (string.IsNullOrEmpty(c)) return "";
+            foreach (char ch in Path.GetInvalidFileNameChars()) c = c.Replace(ch, '_');
+            c = c.Replace('/', '_').Replace('\\', '_').Trim().TrimEnd('.');
+            return string.IsNullOrEmpty(c) ? "local" : c;
+        }
+
+        private static bool OwnedByCreator(string creator, string mine)
+        {
+            // 旧文件没有创建人：允许作为历史数据读取；一旦有创建人，则仅创建人一致才可见。
+            string co = NormalizeCreator(creator);
+            string me = NormalizeCreator(mine);
+            if (string.IsNullOrEmpty(me)) return true;
+            if (string.IsNullOrEmpty(co)) return true;
+            return string.Equals(co, me, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool OwnedByMe(Dictionary<string, string> hx)
+        {
+            if (hx == null) return false;
+            string creator;
+            hx.TryGetValue("creator", out creator);
+            if (!OwnedByCreator(creator, CreatorFor(null))) return false;
+            string k;
+            hx.TryGetValue("key", out k);
+            return KeyMatches(k);
+        }
+
+        private static bool DocKeyMatches(JsonElement root)
+        {
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            string k = "";
+            if (root.TryGetProperty("key", out var kv) && kv.ValueKind == JsonValueKind.String)
+                k = (kv.GetString() ?? "").Trim();
+            return KeyMatches(k);
+        }
+
+        private static bool IsOwnedHxFile(string path)
+        {
+            var d = HxDecode(path);
+            return d != null && OwnedByMe(d);
+        }
+
+        private static bool DocOwnedByMe(JsonDocument doc)
+        {
+            if (doc == null || doc.RootElement.ValueKind != JsonValueKind.Object) return false;
+            string creator = "";
+            if (doc.RootElement.TryGetProperty("creator", out var c) && c.ValueKind == JsonValueKind.String)
+                creator = c.GetString() ?? "";
+            return OwnedByCreator(creator, CreatorFor(null)) && DocKeyMatches(doc.RootElement);
+        }
+
+        /// <summary>创建人文件名前缀（如 用户名_）：共享文件夹内文件名带用户名，避免多账号重名覆盖。</summary>
+        private static string CreatorPrefix(string creator)
+        {
+            string c = CreatorFolderName(creator);
+            return string.IsNullOrEmpty(c) ? "" : c + "_";
+        }
+
+        /// <summary>去掉创建人文件名前缀得到逻辑名（2026-12-24 / stickies）；不属于当前创建人返回 null。</summary>
+        private static string StripCreatorPrefix(string nameNoExt, string creator)
+        {
+            string p = CreatorPrefix(creator);
+            if (string.IsNullOrEmpty(p)) return nameNoExt;
+            if (nameNoExt.StartsWith(p, StringComparison.OrdinalIgnoreCase))
+                return nameNoExt.Substring(p.Length);
+            return null;
+        }
+
+        private static readonly HashSet<string> _namingMigrated = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 统一到「扁平目录 + 用户名_文件名」布局：
+        /// 1) 1.0.9-13 写的 &lt;目录&gt;/&lt;用户名&gt;/xxx.hx 改名为 &lt;目录&gt;/&lt;用户名&gt;_xxx.hx；
+        /// 2) 根目录旧的无前缀 .hx（无创建人或创建人一致）改名为 &lt;用户名&gt;_xxx.hx。
+        /// 每个目录只执行一次；目标已存在时保留目标文件。
+        /// </summary>
+        private static void MigrateToCreatorNaming(string baseDir, string creator)
+        {
+            string c = CreatorFolderName(creator);
+            if (string.IsNullOrEmpty(c)) return;
+            string key = baseDir + "|" + c;
+            lock (_namingMigrated)
+            {
+                if (_namingMigrated.Contains(key)) return;
+                _namingMigrated.Add(key);
+            }
+            try
+            {
+                string sub = Path.Combine(baseDir, c);
+                if (Directory.Exists(sub))
+                {
+                    foreach (string src in Directory.GetFiles(sub, "*.hx"))
+                    {
+                        string logical = Path.GetFileNameWithoutExtension(src);
+                        if (!(logical == "stickies" || IsNoteKey(logical))) continue;
+                        string dst = Path.Combine(baseDir, c + "_" + logical + ".hx");
+                        try { if (!File.Exists(dst)) File.Move(src, dst); } catch { }
+                    }
+                    try
+                    {
+                        if (Directory.GetFileSystemEntries(sub).Length == 0) Directory.Delete(sub);
+                    }
+                    catch { }
+                }
+                foreach (string src in Directory.GetFiles(baseDir, "*.hx"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(src);
+                    if (name.StartsWith(c + "_", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!(name == "stickies" || IsNoteKey(name))) continue;
+                    string dst = Path.Combine(baseDir, c + "_" + name + ".hx");
+                    if (File.Exists(dst)) continue;
+                    string co = "";
+                    try
+                    {
+                        var d = HxDecode(src);
+                        if (d == null) continue;
+                        d.TryGetValue("creator", out co);
+                    }
+                    catch { continue; }
+                    if (!OwnedByCreator(co, creator)) continue;
+                    try { File.Move(src, dst); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>列出目录中属于当前创建人的 .hx：(逻辑名, 物理路径)。</summary>
+        private static List<KeyValuePair<string, string>> EnumerateOwnedHx(string dir, string creator)
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            try
+            {
+                foreach (string path in Directory.EnumerateFiles(dir, "*.hx"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(path);
+                    string logical = StripCreatorPrefix(name, creator);
+                    if (logical == null || !IsNoteKey(logical)) continue;
+                    if (!IsOwnedHxFile(path)) continue;
+                    list.Add(new KeyValuePair<string, string>(logical, path));
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        /// <summary>Windows 多用户隔离：每个系统账号有独立的配置目录（LocalAppData 本身按用户隔离）。</summary>
+        private static string UserConfigDir()
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DailyNoteWPF");
+                Directory.CreateDirectory(dir);
+                return dir;
+            }
+            catch { return Dir; }
+        }
+
+        private static string SafeUserName()
+        {
+            string u = Environment.UserName;
+            if (string.IsNullOrWhiteSpace(u)) u = "default";
+            foreach (char c in Path.GetInvalidFileNameChars()) u = u.Replace(c, '_');
+            return u.Trim();
+        }
+
+        /// <summary>配置文件按 Windows 账号隔离；首次升级时从程序目录的旧 settings.json 复制一份。</summary>
+        public static string SettingsPath
+        {
+            get
+            {
+                string p = Path.Combine(UserConfigDir(), "settings.json");
+                try
+                {
+                    if (!File.Exists(p))
+                    {
+                        string old = Path.Combine(Dir, "settings.json");
+                        if (File.Exists(old)) File.Copy(old, p, false);
+                    }
+                }
+                catch { }
+                return p;
+            }
+        }
         /// <summary>默认数据子目录名：安装在 Program Files 等只读目录时也能在同一目录下建子文件夹存放。</summary>
         public const string DefaultDataFolderName = "DailyNotes";
 
@@ -94,25 +420,64 @@ namespace DailyNote
         /// <summary>取得实际使用的存放目录，确保存在；失败则回退到程序目录。</summary>
         public static string GetDataFolder(Settings s)
         {
+            string baseDir = null;
             string p = s == null ? null : s.data_folder;
             if (!string.IsNullOrWhiteSpace(p))
             {
                 try
                 {
                     Directory.CreateDirectory(p);
-                    return Path.GetFullPath(p);
+                    baseDir = Path.GetFullPath(p);
                 }
                 catch { }
             }
-            // 默认：用安装目录下的子文件夹；老用户根目录若有旧数据，先迁移进去再使用
-            string sub = Path.Combine(Dir, DefaultDataFolderName);
+            if (baseDir == null)
+            {
+                // 默认：安装目录下 DailyNotes\<Windows 用户名>，不同系统账号互不可见；
+                // 老用户旧共享数据一次性迁移给首个访问的账号，之后不再迁移。
+                string shared = Path.Combine(Dir, DefaultDataFolderName);
+                try
+                {
+                    MigrateLegacyDataToDefault(shared);
+                    string userDir = Path.Combine(shared, SafeUserName());
+                    MigrateSharedDataToUser(userDir, shared);
+                    Directory.CreateDirectory(userDir);
+                    baseDir = userDir;
+                }
+                catch { baseDir = Dir; }
+            }
+            // 配置了同步账号（创建人）时，仍直接使用所选文件夹（不再建子目录）：
+            // 文件命名为 <创建人>_<原名>.hx（如 用户名_2026-12-24.hx、用户名_stickies.hx），
+            // 与飞牛端共享文件夹里的命名规则一致，多账号在同一文件夹内互不覆盖、互不可见。
+            string creator = CreatorFolderName(s == null ? "" : s.sync_creator);
+            if (!string.IsNullOrEmpty(creator)) MigrateToCreatorNaming(baseDir, creator);
+            return baseDir;
+        }
+
+        /// <summary>把旧版共享的 DailyNotes 根目录数据一次性迁移到首个访问账号的子目录。</summary>
+        private static void MigrateSharedDataToUser(string userDir, string shared)
+        {
+            string marker = Path.Combine(shared, ".users_migrated");
+            if (File.Exists(marker)) return;
             try
             {
-                MigrateLegacyDataToDefault(sub);
-                return sub;
+                Directory.CreateDirectory(userDir);
+                bool targetHasData = false;
+                foreach (string _ in Directory.EnumerateFiles(userDir, "*.hx")) { targetHasData = true; break; }
+                if (!targetHasData)
+                {
+                    foreach (string src in Directory.EnumerateFiles(shared))
+                    {
+                        string name = Path.GetFileName(src);
+                        if (name.StartsWith(".") || name.EndsWith(".tmp") || name.EndsWith(".hxbak")) continue;
+                        if (!(name.EndsWith(".hx") || name == "stickies.hx" || name == "data.txt" || name == ".caret.json")) continue;
+                        string dst = Path.Combine(userDir, name);
+                        if (!File.Exists(dst)) File.Move(src, dst);
+                    }
+                }
+                File.WriteAllText(marker, SafeUserName(), new UTF8Encoding(false));
             }
             catch { }
-            return Dir;
         }
 
         public static string FileNameFor(DateTime date) { return date.ToString("yyyy-MM-dd") + ".txt"; }
@@ -170,11 +535,11 @@ namespace DailyNote
             int max = 0;
             try
             {
-                string prefix = NoteKeyFor(date, 0);
-                foreach (string path in Directory.EnumerateFiles(GetDataFolder(s), prefix + "*.hx"))
+                string creator = CreatorFolderName(CreatorFor(s));
+                foreach (var kv in EnumerateOwnedHx(GetDataFolder(s), creator))
                 {
-                    string name = Path.GetFileNameWithoutExtension(path);
-                    if (!IsNoteKey(name) || DateOfKey(name).Date != date.Date) continue;
+                    string name = kv.Key;
+                    if (DateOfKey(name).Date != date.Date) continue;
                     int idx = IndexOfKey(name);
                     if (idx > max) max = idx;
                 }
@@ -193,7 +558,7 @@ namespace DailyNote
                 if (File.Exists(path)) return;
                 string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(path, HxEncode("", "", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss"), ""),
+                File.WriteAllText(path, HxEncode("", "", NextUpdated(), "", CreatorFor(s), s),
                     new UTF8Encoding(false));
             }
             catch { }
@@ -242,11 +607,11 @@ namespace DailyNote
             bool targetHasOther = false;
             try
             {
-                string prefix = NoteKeyFor(newDate, 0);
-                foreach (string path in Directory.EnumerateFiles(GetDataFolder(s), prefix + "*.hx"))
+                string creator = CreatorFolderName(CreatorFor(s));
+                foreach (var kv in EnumerateOwnedHx(GetDataFolder(s), creator))
                 {
-                    string name = Path.GetFileNameWithoutExtension(path);
-                    if (name == oldKey || !IsNoteKey(name) || DateOfKey(name).Date != newDate.Date) continue;
+                    string name = kv.Key;
+                    if (name == oldKey || DateOfKey(name).Date != newDate.Date) continue;
                     targetHasOther = true;
                     break;
                 }
@@ -300,11 +665,21 @@ namespace DailyNote
 
         private static string HxPathFor(string txtPath)
         {
+            string baseName = Path.GetFileNameWithoutExtension(txtPath);
+            string prefix = CreatorPrefix(CreatorFor(null));
             return Path.Combine(Path.GetDirectoryName(txtPath),
-                Path.GetFileNameWithoutExtension(txtPath) + ".hx");
+                prefix + baseName + ".hx");
         }
 
-        private static string HxEncode(string html, string text, string updated, string rich)
+        private static void StampMeta(Dictionary<string, string> obj, string creator, Settings s = null)
+        {
+            string c = NormalizeCreator(string.IsNullOrEmpty(creator) ? CreatorFor(s) : creator);
+            if (!string.IsNullOrEmpty(c)) obj["creator"] = c;
+            string kv = KeyVerifierFor(s);
+            if (kv.Length > 0) obj["key"] = kv;
+        }
+
+        private static string HxEncode(string html, string text, string updated, string rich, string creator = null, Settings s = null)
         {
             var obj = new Dictionary<string, string>
             {
@@ -313,33 +688,132 @@ namespace DailyNote
                 { "updated", updated ?? "" },
                 { "rich", rich ?? "" }
             };
-            return HxEncodeJson(JsonSerializer.Serialize(obj));
+            StampMeta(obj, creator, s);
+            return HxEncodeJson(JsonSerializer.Serialize(obj), s);
         }
 
-        /// <summary>把任意 JSON 字符串封装成 .hx（魔数头 + XOR 混淆 Base64），便签等结构共用。</summary>
-        private static string HxEncodeJson(string json)
+        /// <summary>当前应使用的有效访问密钥（未配置或格式不对返回空串）。</summary>
+        private static string KeyForSettings(Settings s)
         {
+            string key = NormalizeKey(s != null ? s.sync_key : (ActiveSettings != null ? ActiveSettings.sync_key : ""));
+            return IsValidSyncKey(key) ? key : "";
+        }
+
+        /// <summary>
+        /// 把任意 JSON 字符串封装成 .hx：
+        /// 配置了访问密钥 → HXNOTE2（访问密钥派生密钥真正加密，文件内只有密文与明文头元数据）；
+        /// 未配置密钥 → 兼容旧行为 HXNOTE1（固定 XOR 编码，非加密）。
+        /// </summary>
+        private static string HxEncodeJson(string json, Settings s = null)
+        {
+            Settings es = s ?? ActiveSettings;
+            string key = KeyForSettings(es);
+            if (key.Length > 0)
+            {
+                string creator = CreatorFor(es);
+                string updated = "";
+                try
+                {
+                    using var doc = JsonDocument.Parse(json ?? "{}");
+                    if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        if (doc.RootElement.TryGetProperty("creator", out var c) && c.ValueKind == JsonValueKind.String)
+                        {
+                            string cv = NormalizeCreator(c.GetString());
+                            if (cv.Length > 0) creator = cv;
+                        }
+                        if (doc.RootElement.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String)
+                            updated = u.GetString() ?? "";
+                    }
+                }
+                catch { }
+                return HxCrypto.Encrypt(json ?? "{}", creator, key, updated);
+            }
             byte[] raw = new UTF8Encoding(false).GetBytes(json ?? "{}");
             byte[] enc = new byte[raw.Length];
             for (int i = 0; i < raw.Length; i++) enc[i] = (byte)(raw[i] ^ HxKey[i % HxKey.Length]);
             return HxMagic + "\n" + Convert.ToBase64String(enc) + "\n";
         }
 
-        /// <summary>读取任意 .hx 的 JSON 文档根节点；失败返回 null。</summary>
-        private static JsonDocument HxDecodeDoc(string path)
+        /// <summary>读出 .hx 的明文 JSON 字符串（HXNOTE2 用访问密钥解密，HXNOTE1 兼容旧解码）；失败返回 null。</summary>
+        private static string HxReadPlainJson(string path, Settings s = null)
         {
             try
             {
                 if (!File.Exists(path)) return null;
                 string content = File.ReadAllText(path, Encoding.UTF8);
                 string[] lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                if (lines.Length < 2 || lines[0] != HxMagic) return null;
+                if (lines.Length < 2) return null;
+                if (lines[0] == HxCrypto.Magic)
+                {
+                    string key = KeyForSettings(s);
+                    if (key.Length == 0) return null;
+                    return HxCrypto.Decrypt(content, key);
+                }
+                if (lines[0] != HxMagic) return null;
                 var sb = new StringBuilder();
                 for (int i = 1; i < lines.Length; i++) sb.Append(lines[i]);
                 byte[] enc = Convert.FromBase64String(sb.ToString());
                 byte[] raw = new byte[enc.Length];
                 for (int i = 0; i < enc.Length; i++) raw[i] = (byte)(enc[i] ^ HxKey[i % HxKey.Length]);
-                return JsonDocument.Parse(raw);
+                return Encoding.UTF8.GetString(raw);
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// 跨端同步时间戳（Lamport 逻辑时钟）：Windows / 飞牛 NAS / 手机之间时钟可能有偏差，
+        /// 新写入的 updated 必须严格大于当前已有的 updated，否则较慢一端（或较慢设备）的修改会被判旧丢弃。
+        /// </summary>
+        public static string NextUpdated(string prev = null, params string[] more)
+        {
+            DateTime now = DateTime.Now;
+            DateTime best = new DateTime(now.Year, now.Month, now.Day, now.Hour, now.Minute, now.Second);
+            if (!string.IsNullOrEmpty(prev)) BumpFrom(prev, ref best);
+            if (more != null)
+                foreach (string s in more) BumpFrom(s, ref best);
+            return best.ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+        }
+
+        private static void BumpFrom(string candidate, ref DateTime best)
+        {
+            if (string.IsNullOrEmpty(candidate)) return;
+            string s = candidate.Length >= 19 ? candidate.Substring(0, 19) : candidate;
+            DateTime t;
+            if (DateTime.TryParseExact(s, "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out t))
+            {
+                if (t >= best) best = t.AddSeconds(1);
+            }
+        }
+
+        /// <summary>只读 .hx 的 updated（HXNOTE2 读明文头，不触发解密；旧格式回退解码）。</summary>
+        private static string PeekHxUpdated(string hxPath)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(hxPath) || !File.Exists(hxPath)) return "";
+                string content = File.ReadAllText(hxPath, Encoding.UTF8);
+                if (content.StartsWith(HxCrypto.Magic, StringComparison.Ordinal) &&
+                    HxCrypto.TryReadHeader(content, out var hdr))
+                {
+                    return hdr.updated ?? "";
+                }
+                var d = HxDecode(hxPath);
+                if (d != null && d.TryGetValue("updated", out var u)) return u ?? "";
+            }
+            catch { }
+            return "";
+        }
+
+        /// <summary>读取任意 .hx 的 JSON 文档根节点；失败返回 null。</summary>
+        private static JsonDocument HxDecodeDoc(string path, Settings s = null)
+        {
+            try
+            {
+                string json = HxReadPlainJson(path, s);
+                if (json == null) return null;
+                return JsonDocument.Parse(json);
             }
             catch { return null; }
         }
@@ -348,23 +822,17 @@ namespace DailyNote
         public static string HxUpdated(string txtPath)
         {
             var d = HxDecode(HxPathFor(txtPath));
-            return d != null && d.TryGetValue("updated", out var u) ? u : "";
+            if (d == null || !OwnedByMe(d)) return "";
+            return d.TryGetValue("updated", out var u) ? u : "";
         }
 
-        private static Dictionary<string, string> HxDecode(string path)
+        private static Dictionary<string, string> HxDecode(string path, Settings s = null)
         {
             try
             {
-                if (!File.Exists(path)) return null;
-                string content = File.ReadAllText(path, Encoding.UTF8);
-                string[] lines = content.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                if (lines.Length < 2 || lines[0] != HxMagic) return null;
-                var sb = new StringBuilder();
-                for (int i = 1; i < lines.Length; i++) sb.Append(lines[i]);
-                byte[] enc = Convert.FromBase64String(sb.ToString());
-                byte[] raw = new byte[enc.Length];
-                for (int i = 0; i < enc.Length; i++) raw[i] = (byte)(enc[i] ^ HxKey[i % HxKey.Length]);
-                using var doc = JsonDocument.Parse(raw);
+                string json = HxReadPlainJson(path, s);
+                if (json == null) return null;
+                using var doc = JsonDocument.Parse(json);
                 var dict = new Dictionary<string, string>();
                 foreach (var p in doc.RootElement.EnumerateObject())
                     if (p.Value.ValueKind == JsonValueKind.String) dict[p.Name] = p.Value.GetString();
@@ -421,21 +889,24 @@ namespace DailyNote
             try
             {
                 string dir = GetDataFolder(s);
+                string creator = CreatorFolderName(CreatorFor(s));
                 var seen = new HashSet<string>();
-                foreach (string path in Directory.EnumerateFiles(dir, "*.hx"))
+                foreach (var kv in EnumerateOwnedHx(dir, creator))
                 {
-                    string name = Path.GetFileNameWithoutExtension(path);
-                    if (!IsNoteKey(name) || !seen.Add(name)) continue;
-                    result.Add(name);
+                    if (seen.Add(kv.Key)) result.Add(kv.Key);
                 }
-                foreach (string ext in new[] { ".json", ".txt" })
+                // 旧 json/txt 只在不启用创建人前缀时兼容读取，避免把同目录其他账号的旧文件混进来
+                if (string.IsNullOrEmpty(creator))
                 {
-                    foreach (string path in Directory.EnumerateFiles(dir, "*" + ext))
+                    foreach (string ext in new[] { ".json", ".txt" })
                     {
-                        string name = Path.GetFileNameWithoutExtension(path);
-                        if (!IsNoteKey(name) || !seen.Add(name)) continue;
-                        string text = ext == ".json" ? (ReadJsonText(path) ?? "") : LoadText(path);
-                        if (!string.IsNullOrWhiteSpace(text)) result.Add(name);
+                        foreach (string path in Directory.EnumerateFiles(dir, "*" + ext))
+                        {
+                            string name = Path.GetFileNameWithoutExtension(path);
+                            if (!IsNoteKey(name) || !seen.Add(name)) continue;
+                            string text = ext == ".json" ? (ReadJsonText(path) ?? "") : LoadText(path);
+                            if (!string.IsNullOrWhiteSpace(text)) result.Add(name);
+                        }
                     }
                 }
             }
@@ -519,6 +990,10 @@ namespace DailyNote
                         s.minimize_to_tray = false;
                     if (r.TryGetProperty("data_folder", out var d) && d.ValueKind == JsonValueKind.String)
                         s.data_folder = d.GetString() ?? "";
+                    if (r.TryGetProperty("sync_creator", out var sc) && sc.ValueKind == JsonValueKind.String)
+                        s.sync_creator = NormalizeCreator(sc.GetString());
+                    if (r.TryGetProperty("sync_key", out var sk) && sk.ValueKind == JsonValueKind.String)
+                        s.sync_key = NormalizeKey(sk.GetString());
                     if (r.TryGetProperty("window_left", out var wl) && wl.ValueKind == JsonValueKind.Number && wl.TryGetDouble(out double wlValue))
                         s.window_left = wlValue;
                     if (r.TryGetProperty("window_top", out var wt) && wt.ValueKind == JsonValueKind.Number && wt.TryGetDouble(out double wtValue))
@@ -564,6 +1039,17 @@ namespace DailyNote
                         s.number_rules = new List<NumberRule> { NumberRule.FromLegacy(style, start) };
                         s.active_rule = 0;
                     }
+                    if (r.TryGetProperty("app_lock_enabled", out var le) &&
+                        (le.ValueKind == JsonValueKind.True || le.ValueKind == JsonValueKind.False))
+                        s.app_lock_enabled = le.GetBoolean();
+                    if (r.TryGetProperty("app_lock_salt", out var ls) && ls.ValueKind == JsonValueKind.String)
+                        s.app_lock_salt = ls.GetString() ?? "";
+                    if (r.TryGetProperty("app_lock_hash", out var lh) && lh.ValueKind == JsonValueKind.String)
+                        s.app_lock_hash = lh.GetString() ?? "";
+                    if (s.app_lock_enabled && string.IsNullOrEmpty(s.app_lock_hash)) s.app_lock_enabled = false;
+                    if (r.TryGetProperty("autolock_minutes", out var al) && al.ValueKind == JsonValueKind.Number &&
+                        al.TryGetInt32(out var alv))
+                        s.autolock_minutes = Settings.NormalizeAutoLock(alv);
                 }
             }
             catch { }
@@ -615,6 +1101,7 @@ namespace DailyNote
         {
             // Windows 与飞牛共用同一个 .hx 文件，不再需要两套格式镜像。
             var hxData = HxDecode(HxPathFor(txtPath));
+            if (hxData != null && !OwnedByMe(hxData)) hxData = null;
             if (hxData != null)
             {
                 string hxText = hxData.TryGetValue("text", out var ht) ? ht : "";
@@ -655,7 +1142,7 @@ namespace DailyNote
                                         .Replace("\uFFFC", "").Replace("\r\n", "\n");
                                     string newUpdated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
                                     File.WriteAllText(HxPathFor(txtPath),
-                                        HxEncode(newHtml, newText, newUpdated, richB64), new UTF8Encoding(false));
+                                        HxEncode(newHtml, newText, newUpdated, richB64, CreatorFor(null)), new UTF8Encoding(false));
                                 }
                                 catch { }
                                 return richDoc;
@@ -724,9 +1211,55 @@ namespace DailyNote
                 string richB64 = "";
                 string dir = Path.GetDirectoryName(txtPath);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                string updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
                 File.WriteAllText(HxPathFor(txtPath),
-                    HxEncode(html, text, updated, richB64), new UTF8Encoding(false));
+                    HxEncode(html, text, NextUpdated(PeekHxUpdated(HxPathFor(txtPath))), richB64, CreatorFor(null)), new UTF8Encoding(false));
+                BackupLegacy(txtPath);
+            }
+            catch { }
+        }
+
+        /// <summary>笔记锁状态：是否单独加密 + 密文 + updated。</summary>
+        public class NoteMeta
+        {
+            public bool locked;
+            public string cipher = "";
+            public string updated = "";
+        }
+
+        /// <summary>读取 .hx 的加密状态（不解析正文）。</summary>
+        public static NoteMeta ReadNoteMeta(string txtPath)
+        {
+            var meta = new NoteMeta();
+            var hx = HxDecode(HxPathFor(txtPath));
+            if (hx == null || !OwnedByMe(hx)) return meta;
+            if (hx.TryGetValue("updated", out var u)) meta.updated = u ?? "";
+            if (hx.TryGetValue("enc", out var e) && e == "1" && hx.TryGetValue("cipher", out var c) && !string.IsNullOrEmpty(c))
+            {
+                meta.locked = true;
+                meta.cipher = c;
+            }
+            return meta;
+        }
+
+        /// <summary>保存单独加密的笔记：正文只存客户端密文，与飞牛 Web 端 write_locked_note 格式一致。</summary>
+        public static void SaveLockedDocument(string txtPath, string cipher)
+        {
+            try
+            {
+                string updated = NextUpdated(PeekHxUpdated(HxPathFor(txtPath)));
+                string creator = CreatorFor(null);
+                string kv = KeyVerifierFor(null);
+                var obj = new Dictionary<string, string>
+                {
+                    { "html", "" }, { "text", "" }, { "updated", updated },
+                    { "rich", "" }, { "enc", "1" }, { "cipher", cipher ?? "" }
+                };
+                if (!string.IsNullOrEmpty(creator)) obj["creator"] = creator;
+                if (kv.Length > 0) obj["key"] = kv;
+                string dir = Path.GetDirectoryName(txtPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(HxPathFor(txtPath), HxEncodeJson(JsonSerializer.Serialize(obj)),
+                    new UTF8Encoding(false));
                 BackupLegacy(txtPath);
             }
             catch { }
@@ -740,11 +1273,13 @@ namespace DailyNote
             public string html { get; set; } = "";
             public string text { get; set; } = "";
             public string updated { get; set; } = "";
+            public bool locked { get; set; } = false;
+            public string cipher { get; set; } = "";
         }
 
         private static string StickiesPath(Settings s)
         {
-            return Path.Combine(GetDataFolder(s), "stickies.hx");
+            return Path.Combine(GetDataFolder(s), CreatorPrefix(CreatorFor(s)) + "stickies.hx");
         }
 
         /// <summary>读取所有便签；文件不存在返回空列表。</summary>
@@ -753,8 +1288,11 @@ namespace DailyNote
             var result = new List<Sticky>();
             try
             {
-                using var doc = HxDecodeDoc(StickiesPath(s));
+                using var doc = HxDecodeDoc(StickiesPath(s), s);
                 if (doc == null || doc.RootElement.ValueKind != JsonValueKind.Object) return result;
+                if (!OwnedByCreator(doc.RootElement.TryGetProperty("creator", out var cc) && cc.ValueKind == JsonValueKind.String ? cc.GetString() : "", CreatorFor(s)))
+                    return result;
+                if (!DocKeyMatches(doc.RootElement)) return result;
                 if (!doc.RootElement.TryGetProperty("stickies", out var arr) || arr.ValueKind != JsonValueKind.Array)
                     return result;
                 foreach (var el in arr.EnumerateArray())
@@ -766,6 +1304,12 @@ namespace DailyNote
                     if (el.TryGetProperty("html", out var h) && h.ValueKind == JsonValueKind.String) st.html = h.GetString() ?? "";
                     if (el.TryGetProperty("text", out var t) && t.ValueKind == JsonValueKind.String) st.text = t.GetString() ?? "";
                     if (el.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String) st.updated = u.GetString() ?? "";
+                    if (el.TryGetProperty("locked", out var lk) &&
+                        (lk.ValueKind == JsonValueKind.True || lk.ValueKind == JsonValueKind.False))
+                        st.locked = lk.GetBoolean();
+                    if (el.TryGetProperty("cipher", out var cp) && cp.ValueKind == JsonValueKind.String)
+                        st.cipher = cp.GetString() ?? "";
+                    if (st.locked && string.IsNullOrEmpty(st.cipher)) st.locked = false;
                     result.Add(st);
                 }
             }
@@ -776,17 +1320,50 @@ namespace DailyNote
         /// <summary>整体保存便签列表（含顶层 updated 用于跨端同步）。</summary>
         public static string SaveStickies(Settings s, List<Sticky> items)
         {
-            string updated = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+            string updated = "";
             try
             {
+                // 与磁盘现有便签按 id 合并：同一份列表中，若某条便签磁盘上的 updated 比内存里的新
+                // （例如飞牛端刚改过这条、或刚插入了音频），保留磁盘那份，避免整表覆盖把对端新内容冲掉。
+                // 内存列表里已不存在的便签视为删除，不再保留。
+                items = items ?? new List<Sticky>();
+                try
+                {
+                    var disk = LoadStickies(s);
+                    if (disk != null && disk.Count > 0)
+                    {
+                        var diskById = new Dictionary<string, Sticky>();
+                        foreach (var d in disk) if (!string.IsNullOrEmpty(d.id)) diskById[d.id] = d;
+                        for (int i = 0; i < items.Count; i++)
+                        {
+                            Sticky d;
+                            if (string.IsNullOrEmpty(items[i].id) || !diskById.TryGetValue(items[i].id, out d)) continue;
+                            bool hasBody = (d.locked && !string.IsNullOrEmpty(d.cipher)) || !string.IsNullOrEmpty(d.html) || !string.IsNullOrEmpty(d.text);
+                            if (hasBody && !string.IsNullOrEmpty(d.updated) &&
+                                string.CompareOrdinal(d.updated, items[i].updated ?? "") > 0)
+                            {
+                                items[i] = d; // 写盘与内存都用较新的一份
+                            }
+                        }
+                    }
+                }
+                catch { }
+                var updatedCands = new List<string>();
+                foreach (var it in items) if (it != null && !string.IsNullOrEmpty(it.updated)) updatedCands.Add(it.updated);
+                // 顶层 updated 同样严格大于便签文件原值与所有条目时间戳，避免时钟偏差导致另一端不刷新
+                updated = NextUpdated(PeekHxUpdated(StickiesPath(s)), updatedCands.ToArray());
                 var root = new Dictionary<string, object>
                 {
-                    { "stickies", items ?? new List<Sticky>() },
+                    { "stickies", items },
                     { "updated", updated }
                 };
+                string creator = CreatorFor(s);
+                if (!string.IsNullOrEmpty(creator)) root["creator"] = creator;
+                string kv = KeyVerifierFor(s);
+                if (kv.Length > 0) root["key"] = kv;
                 string dir = GetDataFolder(s);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                File.WriteAllText(StickiesPath(s), HxEncodeJson(JsonSerializer.Serialize(root)), new UTF8Encoding(false));
+                File.WriteAllText(StickiesPath(s), HxEncodeJson(JsonSerializer.Serialize(root), s), new UTF8Encoding(false));
             }
             catch { }
             return updated;
@@ -797,8 +1374,9 @@ namespace DailyNote
         {
             try
             {
-                using var doc = HxDecodeDoc(StickiesPath(s));
-                if (doc != null && doc.RootElement.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String)
+                using var doc = HxDecodeDoc(StickiesPath(s), s);
+                if (doc == null || !DocOwnedByMe(doc)) return "";
+                if (doc.RootElement.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String)
                     return u.GetString() ?? "";
             }
             catch { }
@@ -817,7 +1395,7 @@ namespace DailyNote
                 {
                     string txtPath = FilePathFor(s, key);
                     string text;
-                    var hd = HxDecode(HxPathFor(txtPath));
+                    var hd = HxDecode(HxPathFor(txtPath), s);
                     if (hd != null && hd.TryGetValue("text", out var hxText)) text = hxText ?? "";
                     else text = LoadText(txtPath);
                     int idx = text.IndexOf(needle, StringComparison.OrdinalIgnoreCase);
@@ -834,7 +1412,9 @@ namespace DailyNote
 
         private static string CaretPath(Settings s)
         {
-            return Path.Combine(GetDataFolder(s), ".caret.json");
+            string c = CreatorFolderName(CreatorFor(s));
+            string name = string.IsNullOrEmpty(c) ? ".caret.json" : ".caret_" + c + ".json";
+            return Path.Combine(GetDataFolder(s), name);
         }
 
         private static Dictionary<string, int> ReadCarets(Settings s)
@@ -858,6 +1438,216 @@ namespace DailyNote
         {
             int v;
             return ReadCarets(s).TryGetValue(fileName, out v) ? v : 0;
+        }
+
+        // ===== 数据备份（.dnbak，与飞牛 Web 端 /api/backup/export|import 完全互通） =====
+        public static string ExportBackup(Settings s)
+        {
+            var notes = new List<Dictionary<string, object>>();
+            foreach (string key in ListRecordedKeys(s))
+            {
+                string txtPath = FilePathFor(s, key);
+                var hx = HxDecode(HxPathFor(txtPath), s);
+                if (hx == null) continue;
+                var item = new Dictionary<string, object>();
+                item["date"] = key;
+                string updated = hx.TryGetValue("updated", out var u) ? (u ?? "") : "";
+                item["updated"] = updated;
+                if (hx.TryGetValue("enc", out var e) && e == "1" && hx.TryGetValue("cipher", out var c) && !string.IsNullOrEmpty(c))
+                {
+                    item["html"] = "";
+                    item["text"] = "";
+                    item["locked"] = true;
+                    item["cipher"] = c;
+                }
+                else
+                {
+                    item["html"] = hx.TryGetValue("html", out var h) ? (h ?? "") : "";
+                    item["text"] = hx.TryGetValue("text", out var t) ? (t ?? "") : "";
+                }
+                notes.Add(item);
+            }
+            var stList = new List<Dictionary<string, object>>();
+            foreach (var st in LoadStickies(s))
+            {
+                var d = new Dictionary<string, object>
+                {
+                    { "id", st.id }, { "name", st.name }, { "updated", st.updated }
+                };
+                if (st.locked && !string.IsNullOrEmpty(st.cipher))
+                {
+                    d["html"] = ""; d["text"] = "";
+                    d["locked"] = true; d["cipher"] = st.cipher;
+                }
+                else
+                {
+                    d["html"] = st.html ?? ""; d["text"] = st.text ?? "";
+                }
+                stList.Add(d);
+            }
+            var root = new Dictionary<string, object>
+            {
+                { "format", "dailynote-backup" },
+                { "version", 1 },
+                { "exportedAt", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") },
+                { "notes", notes },
+                { "stickies", stList }
+            };
+            return JsonSerializer.Serialize(root, new JsonSerializerOptions { WriteIndented = false });
+        }
+
+        public class BackupImportResult
+        {
+            public int added;
+            public int updated;
+            public int skipped;
+            public int stickyAdded;
+            public int stickyUpdated;
+            public string error = "";
+        }
+
+        private static void WritePlainNoteWithUpdated(string txtPath, string html, string text, string updated, string creator, Settings s = null)
+        {
+            string dir = Path.GetDirectoryName(txtPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(HxPathFor(txtPath), HxEncode(html ?? "", text ?? "", updated ?? "", "", creator, s),
+                new UTF8Encoding(false));
+            BackupLegacy(txtPath);
+        }
+
+        private static void WriteLockedNoteWithUpdated(string txtPath, string cipher, string updated, string creator, Settings s = null)
+        {
+            string dir = Path.GetDirectoryName(txtPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            var obj = new Dictionary<string, string>
+            {
+                { "html", "" }, { "text", "" }, { "updated", updated ?? "" },
+                { "rich", "" }, { "enc", "1" }, { "cipher", cipher ?? "" }
+            };
+            if (!string.IsNullOrEmpty(creator)) obj["creator"] = creator;
+            string kv = KeyVerifierFor(s);
+            if (kv.Length > 0) obj["key"] = kv;
+            File.WriteAllText(HxPathFor(txtPath), HxEncodeJson(JsonSerializer.Serialize(obj), s),
+                new UTF8Encoding(false));
+            BackupLegacy(txtPath);
+        }
+
+        /// <summary>导入 .dnbak 备份：速记按 updated 较新覆盖（旧跳过），便签按 id 合并。</summary>
+        public static BackupImportResult ImportBackup(Settings s, string json)
+        {
+            var res = new BackupImportResult();
+            JsonDocument doc;
+            try { doc = JsonDocument.Parse(json ?? ""); }
+            catch { res.error = "备份文件不是有效的 JSON"; return res; }
+            using (doc)
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object ||
+                    !root.TryGetProperty("format", out var fmt) || fmt.GetString() != "dailynote-backup")
+                {
+                    res.error = "不是每日速记备份文件";
+                    return res;
+                }
+                if (root.TryGetProperty("notes", out var notes) && notes.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in notes.EnumerateArray())
+                    {
+                        if (item.ValueKind != JsonValueKind.Object) continue;
+                        string key = item.TryGetProperty("date", out var dv) && dv.ValueKind == JsonValueKind.String
+                            ? dv.GetString() : "";
+                        if (!IsNoteKey(key)) continue;
+                        string incoming = item.TryGetProperty("updated", out var uv) && uv.ValueKind == JsonValueKind.String
+                            ? (uv.GetString() ?? "") : "";
+                        string txtPath = FilePathFor(s, key);
+                        bool exists = NoteExists(s, key);
+                        string oldUpd = "";
+                        if (exists)
+                        {
+                            var hx = HxDecode(HxPathFor(txtPath), s);
+                            if (hx != null && hx.TryGetValue("updated", out var ou)) oldUpd = ou ?? "";
+                        }
+                        if (exists && !string.IsNullOrEmpty(incoming) && !string.IsNullOrEmpty(oldUpd) &&
+                            string.CompareOrdinal(incoming, oldUpd) <= 0)
+                        {
+                            res.skipped++;
+                            continue;
+                        }
+                        string updated = string.IsNullOrEmpty(incoming)
+                            ? DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") : incoming;
+                        bool locked = item.TryGetProperty("locked", out var lk) &&
+                            (lk.ValueKind == JsonValueKind.True || lk.ValueKind == JsonValueKind.False) && lk.GetBoolean();
+                        string cipher = item.TryGetProperty("cipher", out var cp) && cp.ValueKind == JsonValueKind.String
+                            ? (cp.GetString() ?? "") : "";
+                        if (locked && !string.IsNullOrEmpty(cipher))
+                            WriteLockedNoteWithUpdated(txtPath, cipher, updated, CreatorFor(s), s);
+                        else
+                        {
+                            string html = item.TryGetProperty("html", out var hv) && hv.ValueKind == JsonValueKind.String
+                                ? (hv.GetString() ?? "") : "";
+                            string text = item.TryGetProperty("text", out var tv) && tv.ValueKind == JsonValueKind.String
+                                ? (tv.GetString() ?? "") : "";
+                            WritePlainNoteWithUpdated(txtPath, html, text, updated, CreatorFor(s), s);
+                        }
+                        if (exists) res.updated++; else res.added++;
+                    }
+                }
+                if (root.TryGetProperty("stickies", out var sts) && sts.ValueKind == JsonValueKind.Array)
+                {
+                    var cur = LoadStickies(s);
+                    bool changed = false;
+                    foreach (var it in sts.EnumerateArray())
+                    {
+                        if (it.ValueKind != JsonValueKind.Object) continue;
+                        string name = it.TryGetProperty("name", out var nv) && nv.ValueKind == JsonValueKind.String
+                            ? (nv.GetString() ?? "未命名便签") : "未命名便签";
+                        string updated = it.TryGetProperty("updated", out var uv) && uv.ValueKind == JsonValueKind.String
+                            ? (uv.GetString() ?? "") : "";
+                        string id = it.TryGetProperty("id", out var idv) && idv.ValueKind == JsonValueKind.String
+                            ? (idv.GetString() ?? "") : "";
+                        if (string.IsNullOrEmpty(id))
+                            id = "st_" + DnCrypto.Sha256Hex(name + updated).Substring(0, 16);
+                        bool locked = it.TryGetProperty("locked", out var lk) &&
+                            (lk.ValueKind == JsonValueKind.True || lk.ValueKind == JsonValueKind.False) && lk.GetBoolean();
+                        string cipher = it.TryGetProperty("cipher", out var cp) && cp.ValueKind == JsonValueKind.String
+                            ? (cp.GetString() ?? "") : "";
+                        bool incomingLocked = locked && !string.IsNullOrEmpty(cipher);
+                        var st = new Sticky
+                        {
+                            id = id,
+                            name = string.IsNullOrEmpty(name) ? "未命名便签" : name,
+                            updated = string.IsNullOrEmpty(updated)
+                                ? DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") : updated
+                        };
+                        if (incomingLocked)
+                        {
+                            st.locked = true; st.cipher = cipher; st.html = ""; st.text = "";
+                        }
+                        else
+                        {
+                            st.html = it.TryGetProperty("html", out var hv) && hv.ValueKind == JsonValueKind.String
+                                ? (hv.GetString() ?? "") : "";
+                            st.text = it.TryGetProperty("text", out var tv) && tv.ValueKind == JsonValueKind.String
+                                ? (tv.GetString() ?? "") : "";
+                        }
+                        int idx = cur.FindIndex(x => x.id == id);
+                        if (idx < 0)
+                        {
+                            cur.Add(st);
+                            res.stickyAdded++;
+                            changed = true;
+                        }
+                        else if (string.IsNullOrEmpty(cur[idx].updated) ||
+                                 string.CompareOrdinal(st.updated, cur[idx].updated) > 0)
+                        {
+                            cur[idx] = st;
+                            res.stickyUpdated++;
+                            changed = true;
+                        }
+                    }
+                    if (changed) SaveStickies(s, cur);
+                }
+            }
+            return res;
         }
 
         public static void SaveCaret(Settings s, string fileName, int caret)

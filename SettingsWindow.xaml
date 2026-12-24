@@ -1,4 +1,4 @@
-<Window x:Class="DailyNote.SettingsWindow"
+﻿<Window x:Class="DailyNote.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
@@ -178,9 +178,15 @@
                         <Grid>
                             <Border x:Name="track" Width="40" Height="21" CornerRadius="10.5"
                                     Background="{DynamicResource SwitchOff}" VerticalAlignment="Center"/>
+                            <Border x:Name="trackOn" Width="40" Height="21" CornerRadius="10.5"
+                                    Background="{DynamicResource SwitchOn}" VerticalAlignment="Center" Opacity="0"/>
                             <Border x:Name="knob" Width="15" Height="15" CornerRadius="7.5"
                                     Background="#FFFFFF" HorizontalAlignment="Left" VerticalAlignment="Center"
                                     Margin="3,0,0,0">
+                                <Border.RenderTransform>
+                                    <ScaleTransform ScaleX="1" ScaleY="1"
+                                                    CenterX="7.5" CenterY="7.5"/>
+                                </Border.RenderTransform>
                                 <Border.Effect>
                                     <DropShadowEffect BlurRadius="3" ShadowDepth="1" Opacity="0.25"/>
                                 </Border.Effect>
@@ -188,10 +194,60 @@
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="track" Property="Background" Value="{DynamicResource SwitchOn}"/>
-                                <Setter TargetName="knob" Property="HorizontalAlignment" Value="Right"/>
-                                <Setter TargetName="knob" Property="Margin" Value="0,0,3,0"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ThicknessAnimation Storyboard.TargetName="knob" Storyboard.TargetProperty="Margin"
+                                                                To="22,0,0,0" Duration="0:0:0.2">
+                                                <ThicknessAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut"/>
+                                                </ThicknessAnimation.EasingFunction>
+                                            </ThicknessAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="trackOn" Storyboard.TargetProperty="Opacity"
+                                                             To="1" Duration="0:0:0.2"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ThicknessAnimation Storyboard.TargetName="knob" Storyboard.TargetProperty="Margin"
+                                                                To="3,0,0,0" Duration="0:0:0.2">
+                                                <ThicknessAnimation.EasingFunction>
+                                                    <CubicEase EasingMode="EaseOut"/>
+                                                </ThicknessAnimation.EasingFunction>
+                                            </ThicknessAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="trackOn" Storyboard.TargetProperty="Opacity"
+                                                             To="0" Duration="0:0:0.2"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsPressed" Value="True"/>
+                                </MultiTrigger.Conditions>
+                                <MultiTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                             To="1.18" Duration="0:0:0.09"/>
+                                            <DoubleAnimation Storyboard.TargetName="knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                             To="1.18" Duration="0:0:0.09"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiTrigger.EnterActions>
+                                <MultiTrigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)"
+                                                             To="1" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)"
+                                                             To="1" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiTrigger.ExitActions>
+                            </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -253,6 +309,8 @@
                                        Margin="12,0,0,14"/>
                             <RadioButton x:Name="navAppearance" Style="{StaticResource NavRadio}"
                                          Content="外观" GroupName="nav" IsChecked="True" Checked="Nav_Checked"/>
+                            <RadioButton x:Name="navSecurity" Style="{StaticResource NavRadio}"
+                                         Content="安全" GroupName="nav" Checked="Nav_Checked"/>
                             <RadioButton x:Name="navStorage" Style="{StaticResource NavRadio}"
                                          Content="存储" GroupName="nav" Checked="Nav_Checked"/>
                             <RadioButton x:Name="navNumber" Style="{StaticResource NavRadio}"
@@ -429,10 +487,61 @@
                                 </Border>
                             </StackPanel>
 
+                            <!-- 安全 -->
+                            <StackPanel x:Name="pageSecurity" Visibility="Collapsed">
+                                <TextBlock Text="安全设置" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                <TextBlock Text="应用锁在每次启动、从托盘恢复或手动锁屏时要求输入 PIN 码；单篇速记与便签可在编辑工具栏点 🔒 单独加密"
+                                           FontSize="11" Foreground="{DynamicResource TextMuted}" Margin="0,3,0,16" TextWrapping="Wrap"/>
+                                <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
+                                        CornerRadius="9" Padding="14,13">
+                                    <StackPanel>
+                                        <Grid Margin="0,0,0,12">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="应用锁" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                                <TextBlock Text="打开应用需要输入 PIN 码（4-8 位数字）" FontSize="10.5"
+                                                           Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                            <CheckBox x:Name="lockSwitch" Style="{StaticResource Switch}"
+                                                      HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                      Checked="LockSwitch_Changed" Unchecked="LockSwitch_Changed"/>
+                                        </Grid>
+                                        <Border Height="1" Background="{DynamicResource Divider}" Margin="0,0,0,12"/>
+                                        <Grid>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="PIN 码" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                                <TextBlock x:Name="pinStateText" Text="尚未设置" FontSize="10.5"
+                                                           Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                            <Button x:Name="setPinBtn" Content="设置 / 修改 PIN" Height="30" Padding="12,0"
+                                                    Style="{StaticResource SoftBtn}" Foreground="{DynamicResource AccentText}"
+                                                    HorizontalAlignment="Right" VerticalAlignment="Center" Click="SetPinBtn_Click"/>
+                                        </Grid>
+                                        <Border Height="1" Background="{DynamicResource Divider}" Margin="0,0,0,12"/>
+                                        <Grid>
+                                            <StackPanel VerticalAlignment="Center" Margin="0,0,120,0">
+                                                <TextBlock Text="离开后自动锁定" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                                <TextBlock Text="离开已解锁的速记 / 便签后，超过该时间自动重新上锁（最小 1 分钟，默认 5 分钟）"
+                                                           FontSize="10.5" Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                <TextBox x:Name="autoLockBox" Width="52" Height="30" FontSize="12" TextAlignment="Center"
+                                                         VerticalContentAlignment="Center" MaxLength="4"
+                                                         Background="{DynamicResource CardBg}" Foreground="{DynamicResource TextPrimary}"
+                                                         BorderBrush="{DynamicResource SoftBorder}" BorderThickness="1"/>
+                                                <TextBlock Text="分钟" FontSize="11.5" Foreground="{DynamicResource TextSecondary}"
+                                                           VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock Text="提示：忘记 PIN 码时，可在本机删除 %LOCALAPPDATA%\DailyNoteWPF\settings.json 中的应用锁字段后重新设置；单篇加密内容忘记密码将无法恢复。"
+                                                   FontSize="10" Foreground="{DynamicResource TextFaint}" Margin="0,12,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+
                             <!-- 存储 -->
                             <StackPanel x:Name="pageStorage" Visibility="Collapsed">
                                 <TextBlock Text="存储设置" FontSize="17" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                <TextBlock Text="每天一个以日期命名的文本文件，编辑后自动保存" FontSize="11"
+                                <TextBlock Text="每天一个以日期命名的文件，编辑后自动保存；可与飞牛端共享文件夹双向同步" FontSize="11"
                                            Foreground="{DynamicResource TextMuted}" Margin="0,3,0,16"/>
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13">
@@ -458,8 +567,46 @@
                                                     Margin="6,0,0,0" Style="{StaticResource SoftBtn}" FontSize="11"
                                                     Click="OpenFolderBtn_Click"/>
                                         </Grid>
-                                        <TextBlock Text="文件按日期命名，如 2026-12-18.txt；程序关闭前会自动保存，下次打开会回到上次编辑位置"
-                                                   FontSize="10" Foreground="{DynamicResource TextFaint}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                                        <Border Height="1" Background="{DynamicResource Divider}" Margin="0,12,0,10"/>
+                                        <TextBlock Text="访问密钥（24 位）" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBox x:Name="keyBox" Grid.Column="0" Height="31" FontSize="12" VerticalContentAlignment="Center"
+                                                     FontFamily="Consolas,Menlo,monospace" MaxLength="32"
+                                                     Background="{DynamicResource CardBg}" Foreground="{DynamicResource TextPrimary}"
+                                                     BorderBrush="{DynamicResource SoftBorder}" BorderThickness="1"
+                                                     ToolTip="在飞牛端「每日速记 → 设置 → 数据 → 访问密钥」查看并复制"/>
+                                            <Button x:Name="verifyBtn" Grid.Column="1" Content="验证密钥" Height="31" Padding="12,0"
+                                                    Margin="8,0,0,0" Style="{StaticResource SoftBtn}"
+                                                    Foreground="{DynamicResource AccentText}" FontSize="11" Click="VerifyBtn_Click"/>
+                                        </Grid>
+                                        <TextBlock x:Name="verifyText" Text="请填写飞牛端「设置 → 数据 → 访问密钥」中的 24 位密钥，点「验证密钥」自动识别同步账号（创建人）。"
+                                                   FontSize="10" Foreground="{DynamicResource TextFaint}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="每个飞牛账号都会在飞牛端生成一组互不相同的 24 位密钥；.hx 文件用该密钥派生的密钥真正加密（HXNOTE2，文件内只有密文，不保存密钥明文）。只有密钥一致的客户端（Windows / 飞牛端）才能解密加载；密钥不一致的文件既看不到内容，也无法覆盖。文件名仍为「用户名_原名.hx」（如 用户名_2026-12-24.hx、用户名_stickies.hx），与飞牛端共享文件夹一致；同步账号（创建人）由密钥自动识别，无需手填。"
+                                                   FontSize="10" Foreground="{DynamicResource TextFaint}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="留空密钥时不做加密与校验，仅兼容旧版 / 本地数据（此时写入的是旧版未加密格式）；程序关闭前会自动保存，下次打开会回到上次编辑位置"
+                                                   FontSize="10" Foreground="{DynamicResource TextFaint}" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
+                                        CornerRadius="9" Padding="14,13" Margin="0,12,0,0">
+                                    <StackPanel>
+                                        <TextBlock Text="数据备份" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
+                                        <TextBlock Text="导出为 .dnbak 备份文件（含全部速记、便签与加密内容）；飞牛端导出的备份可在此导入，反之亦然。导入时速记按修改时间较新覆盖，便签按 id 合并。"
+                                                   FontSize="10.5" Foreground="{DynamicResource TextMuted}" Margin="0,4,0,10" TextWrapping="Wrap"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="exportBackupBtn" Content="⬇ 导出备份" Height="30" Padding="12,0"
+                                                    Style="{StaticResource SoftBtn}" Foreground="{DynamicResource AccentText}"
+                                                    Margin="0,0,8,0" Click="ExportBackupBtn_Click"/>
+                                            <Button x:Name="importBackupBtn" Content="⬆ 导入备份" Height="30" Padding="12,0"
+                                                    Style="{StaticResource SoftBtn}" Foreground="{DynamicResource AccentText}"
+                                                    Click="ImportBackupBtn_Click"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="backupStatusText" Text="" FontSize="10.5"
+                                                   Foreground="{DynamicResource TextMuted}" Margin="0,10,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -602,18 +749,19 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                        <TextBlock Text="v1.0.9-5 本次更新（Windows）" FontSize="12" FontWeight="Bold"
+                                                                                <TextBlock Text="v1.0.10 本次更新" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 托盘右键菜单改版并收紧尺寸：圆角卡片 + 品牌头部（图标 / 名称 / 版本号），线性图标、悬停高亮胶囊，退出项红色警示，并自动跟随浅色 / 深色主题"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
-                                                   Margin="0,8,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 图标去除灰色阴影与重影，关于页与深色托盘图标同步更新；深色模式正文墨色自动适配"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                        <TextBlock Text="· 安全与隐私：飞牛账号数据隔离；每账号自动生成 24 位访问密钥，.hx 以 HXNOTE2 真正加密（文件内仅密文，密钥不符无法解密/覆盖）；双端应用锁 PIN、单篇加密、离开自动重锁；支持 .dnbak 备份导出/导入" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 飞牛端同步升级：接入统一网关复用 NAS 登录态、手机端底部类玻璃导航、设置独立整页、便签导航高亮修复、深色正文可读性修复"
-                                                   FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                        <TextBlock Text="· 跨端同步：共享文件夹扁平命名「用户名_原名.hx」（如 用户名_2026-12-24.hx、用户名_stickies.hx）；写入时间戳改用逻辑时钟，两端时钟不一致也能双向同步；便签按条合并、无变化不重写；飞牛端加载性能优化" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
-                                    </StackPanel>
+                                        <TextBlock Text="· 飞牛手机端：安卓软键盘弹出时自动收起顶栏与底部导航、编辑区按可视高度自适应；手机便签卡片样式、设置分组索引；修复回车自动编号与音频插入" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· Windows 端：支持从资源管理器拖入图片/音频文件、音频条点击播放、插入大小上限 20MB、粘贴 Excel 纯文本；设置开关平滑动画" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 自动保存：内容无实际修改不再重复保存；修改后延时 2 秒自动保存；飞牛端切到后台/锁屏时立即保存" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        </StackPanel>
                                 </Border>
 
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"

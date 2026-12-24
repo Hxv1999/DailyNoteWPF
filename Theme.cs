@@ -125,6 +125,8 @@ namespace DailyNote
                 : C(paper[1]);
 
             Set("RootBg", new SolidColorBrush(rootColor));
+            // 应用锁遮罩专用：始终不透明，避免透明/亚克力模式下锁屏时仍能透过遮罩看到正文内容
+            Set("LockBg", new SolidColorBrush(Color.FromArgb(255, rootColor.R, rootColor.G, rootColor.B)));
             Set("BarBg", new SolidColorBrush(barColor));
             // 格式工具栏底色：与主体（编辑区 RootBg）完全一致，避免出现一条突兀的白色/灰色带
             Set("ToolBarBg", new SolidColorBrush(rootColor));
