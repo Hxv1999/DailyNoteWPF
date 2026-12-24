@@ -33,6 +33,9 @@ web/fpk/app/server/
 __pycache__/
 *.miora
 
+# 安卓端已剔除，不再上传
+android/
+
 # Android 构建产物
 android/.gradle/
 android/build/
