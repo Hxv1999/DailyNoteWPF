@@ -95,6 +95,17 @@
       <div id="stickyWrap" class="fold-wrap">
         <div id="stickyList" class="sticky-list"></div>
       </div>
+      <!-- 待办 -->
+      <div class="side-head todo-head">
+        <span>待办 <b id="todoCount" class="cnt">0</b></span>
+        <span class="head-ops">
+          <button id="todoToggleBtn" class="mini-btn fold-btn" title="收起 / 展开待办">▾</button>
+          <button id="newTodoBtn" class="mini-btn" title="新建待办页">＋</button>
+        </span>
+      </div>
+      <div id="todoWrap" class="fold-wrap">
+        <div id="todoList" class="todo-side-list"></div>
+      </div>
       <div class="side-foot">
         <span id="dateCount">0 篇</span>
       </div>
@@ -161,6 +172,37 @@
         <span class="hint">右键可「继续编号 / 重新开始编号 / 取消超链接」</span>
       </div>
     </section>
+
+    <!-- 待办：独立页面，与速记、便签分开 -->
+    <section id="todoPage" class="todo-page">
+      <div class="todo-shell">
+        <div class="todo-head">
+          <div class="todo-titleline">
+            <span class="todo-kicker">待办</span>
+            <h2 id="todoCurName">—</h2>
+            <button id="todoRenameBtn" class="mini-btn" type="button" title="重命名当前待办">✎</button>
+            <button id="todoDeleteBtn" class="mini-btn todo-del-btn" type="button" title="删除当前待办页">删除</button>
+          </div>
+          <div id="todoChips" class="todo-chips"></div>
+        </div>
+        <div class="todo-add-row">
+          <input id="todoInput" type="text" placeholder="写一条待办，按回车添加…" autocomplete="off">
+          <button id="todoAddBtn" class="primary-btn todo-add-btn" type="button">添加</button>
+        </div>
+        <div class="todo-notify-row">
+          <span id="todoNotifyState" class="todo-notify-state">🔔 到点提醒未开启</span>
+          <button id="todoNotifyBtn" class="mini-btn" type="button">测试提醒</button>
+        </div>
+        <div class="todo-scroll" id="todoScroll">
+          <div class="todo-sec-head"><span>未完成</span><b id="todoActiveCount" class="cnt">0</b></div>
+          <div id="todoActiveList" class="todo-items"></div>
+          <div id="todoEmpty" class="todo-empty">还没有待办，写一条吧</div>
+          <div class="todo-sec-head done-head"><span>已完成</span><b id="todoDoneCount" class="cnt">0</b></div>
+          <div id="todoDoneList" class="todo-items todo-items-done"></div>
+          <div id="todoDoneEmpty" class="todo-empty small">勾选完成的待办会移到这里</div>
+        </div>
+      </div>
+    </section>
   </div>
 </div>
 
@@ -219,6 +261,27 @@
     <div class="modal-foot">
       <button id="promptCancel" class="mini-btn" type="button">取消</button>
       <button id="promptOk" class="primary-btn" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 待办提醒时间弹窗 -->
+<div id="todoRemindPanel" class="modal" style="display:none">
+  <div class="modal-mask"></div>
+  <div class="modal-card small">
+    <div class="modal-head"><h2>设置提醒</h2><button id="todoRemindClose" class="tbtn" type="button">✕</button></div>
+    <div class="modal-body">
+      <p class="set-tip" id="todoRemindText"></p>
+      <div class="set-row">
+        <label>提醒时间</label>
+        <input id="todoRemindAt" type="datetime-local" class="rule-row-input">
+      </div>
+      <p class="set-tip" style="margin-top:8px">到点且未完成时，会通过系统通知提醒你（未授权时在页面内弹层提醒）。修改提醒时间后会重新计时。</p>
+    </div>
+    <div class="modal-foot">
+      <button id="todoRemindClear" class="mini-btn" type="button">清除提醒</button>
+      <button id="todoRemindCancel" class="mini-btn" type="button">取消</button>
+      <button id="todoRemindOk" class="primary-btn" type="button">确定</button>
     </div>
   </div>
 </div>
@@ -382,7 +445,7 @@
         </div>
       </div>
 
-      <div class="set-group" data-group="about" data-desc="版本信息与更新日志">
+      <div class="set-group" data-group="about" data-desc="版本信息、Windows 端下载与更新日志">
         <div class="set-group-title">ℹ️ 关于</div>
         <div class="set-section">
           <h3>每日速记 Web 版</h3>
@@ -390,17 +453,33 @@
           作者：少年如故 · 仓库：github.com/Hxv1999/DailyNoteWPF</p>
         </div>
         <div class="set-section">
-          <h3>v1.0.10 本次更新（飞牛端）</h3>
+          <h3>Windows 桌面版下载</h3>
+          <p class="set-tip">电脑端与飞牛端数据互通：在 Windows 上安装后，把数据目录指向飞牛端的共享同步文件夹并填入本账号访问密钥即可双向同步。下载地址（GitHub Releases，进入后选择最新版的 DailyNoteWPF-Windows-版本号-Setup.exe）：</p>
+          <p class="set-tip set-download">
+            <a id="winDownloadLink" class="set-link" href="https://github.com/Hxv1999/DailyNoteWPF/releases/latest" target="_blank" rel="noopener">https://github.com/Hxv1999/DailyNoteWPF/releases/latest</a>
+            <button id="copyWinDownload" class="mini-btn" type="button">复制地址</button>
+          </p>
+        </div>
+        <div class="set-section">
+          <h3>v1.0.11 本次更新（飞牛端）</h3>
           <p class="set-tip changelog">
-  · 安全与隐私：飞牛账号数据隔离（各自专属目录）；每个账号自动生成 24 位访问密钥，.hx 改为 HXNOTE2 真正加密（PBKDF2-HMAC-SHA256 + HMAC-SHA256 流加密与认证标签，文件内只有密文，密钥不符无法解密/覆盖）；旧版 HXNOTE1 自动升级；双端应用锁 PIN、速记/便签单篇加密、离开自动重锁；.dnbak 备份导出/导入
+  · 新增独立「待办」功能，与速记、便签分开（桌面端侧栏与手机端底部导航均有入口）
   <br>
-  · 跨端同步：共享同步文件夹内按「用户名_原名.hx」扁平命名，多账号共用不重名不覆盖；写入时间戳改用逻辑时钟（取本机/原记录/另一端同账号文件时间最大值 +1 秒），两端时钟不一致也能双向同步；便签按条合并、无变化不重写；飞牛端加载性能优化（缓存、节流、gzip）
+  · 可自由创建多个待办页面；待办条目无自动编号，保留完成框状态
   <br>
-  · 飞牛手机端：适配安卓软键盘（弹出时收起顶栏与底部导航、编辑区按可视高度自适应，收起后恢复）；手机便签卡片样式、选中记忆、设置分组索引；修复回车自动编号与音频插入
+  · 勾选完成后方框变实心，条目自动移动到「已完成」栏，取消勾选可恢复
   <br>
-  · 自动保存：内容没有实际修改时不再重复保存、不刷新更新时间；修改后的保存延时延长为 2 秒；切到后台或锁屏时立即保存
+  · 每条待办可设置提醒时间，到点且未完成时通知（浏览器通知 + 页面内提醒 + 提示音）
   <br>
-  · 其他：界面与文档示例统一使用「用户名」；界面文案清理厂商命名；Windows 端支持拖入图片/音频文件、音频条点击播放、插入上限 20MB、粘贴 Excel 纯文本；设置开关平滑动画</p>
+  · 待办数据独立保存于 todos.hx，支持 Windows 与飞牛端共享文件夹双向同步，.dnbak 备份同步包含待办
+  <br>
+  · 待办界面优化：紧凑横向卡片、分组计数徽标、胶囊提醒按钮
+  <br>
+  · 设置 → 关于 新增 Windows 桌面版下载地址，支持一键复制，电脑端可直接获取 Windows 安装包
+  <br>
+  · 应用图标优化：近白底 + 顶部高光，笔记本放大、铅笔角度更聚拢，构图重心更集中（飞牛桌面图标、favicon 与 Windows 端图标同步）
+  <br>
+  · 修复切换到待办后，侧栏速记日期、便签仍保持选中的问题；切回速记或便签时待办高亮同步取消</p>
         </div>
       </div>
     </div>
@@ -435,6 +514,7 @@
 </div>
 
 <div id="toast" class="toast" style="display:none"></div>
+<div id="todoAlerts" class="todo-alerts" aria-live="polite"></div>
 
 <!-- 手机端底部悬浮玻璃导航（宽屏隐藏） -->
 <nav id="mobileNav" class="mobile-nav" aria-label="底部导航">
@@ -446,6 +526,10 @@
   <button class="mnav-item" type="button" data-mtab="stickies" aria-label="便签">
     <span class="mnav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12a2 2 0 0 1 2 2v9l-5 5H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M15 20v-4a1 1 0 0 1 1-1h4"/></svg></span>
     <span class="mnav-label">便签</span>
+  </button>
+  <button class="mnav-item" type="button" data-mtab="todos" aria-label="待办">
+    <span class="mnav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 12.2l2.6 2.6L16 9.2"/></svg></span>
+    <span class="mnav-label">待办</span>
   </button>
   <button class="mnav-item" type="button" data-mtab="settings" aria-label="设置">
     <span class="mnav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.2"/><circle cx="8.5" cy="17" r="2.2"/></svg></span>

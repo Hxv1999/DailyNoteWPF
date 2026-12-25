@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -47,6 +48,17 @@ namespace DailyNote
         private string currentStickyId;
         private List<Store.Sticky> stickies = new List<Store.Sticky>();
         private string lastStickiesUpdated = "";
+        // 待办模式：与速记/便签完全独立，currentTodoId != null 时主区显示待办面板
+        private string currentTodoId;
+        private List<Store.TodoPage> todoPages = new List<Store.TodoPage>();
+        private string lastTodosUpdated = "";
+        private bool todoDirty;
+        private bool todoSectionCollapsed;
+        private DispatcherTimer todoSaveTimer;
+        // 同一条待办的同一个提醒时间只弹一次（防止跨端回写竞态重复提醒）
+        private readonly Dictionary<string, string> todoAlerted = new Dictionary<string, string>();
+        // 本地已删除、等待随下次保存写盘的待办页 id（用于合并期间对端新增的页面而不让已删页面复活）
+        private readonly HashSet<string> todoDeletedIds = new HashSet<string>();
         // 单独加密：当前速记 / 便签的锁定状态；密码只在本次运行内缓存，程序退出后需重新输入
         private bool noteLocked, noteUnlocked;
         private string notePassword, noteCipher = "";
@@ -95,6 +107,9 @@ namespace DailyNote
             TextCompositionManager.AddTextInputUpdateHandler(noteBox, NoteBox_ImeUpdate);
             TextCompositionManager.AddTextInputHandler(noteBox, NoteBox_ImeEnd);
             DataObject.AddPastingHandler(noteBox, NoteBox_Pasting);
+            // 右键菜单粘贴等命令源可能不在 noteBox 的路由树上，窗口级再挂一层兜底
+            DataObject.AddPastingHandler(this, NoteBox_Pasting);
+            AddHandler(CommandManager.PreviewExecutedEvent, new ExecutedRoutedEventHandler(OnPreviewPasteExecuted));
             AddHandler(Hyperlink.ClickEvent, new RoutedEventHandler(NoteBox_LinkClick));
 
             cfg = Store.Load();
@@ -119,6 +134,8 @@ namespace DailyNote
             // saveTimer 必须先建好：下面给 noteBox 赋值会触发 TextChanged
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2000) };
             saveTimer.Tick += (s, e) => SaveCurrent();
+            todoSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            todoSaveTimer.Tick += (s, e) => { todoSaveTimer.Stop(); FlushTodoSave(); };
             undoCommitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
             undoCommitTimer.Tick += (s, e) => { undoCommitTimer.Stop(); CommitUndoSnapshot(); };
             linkTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(900) };
@@ -154,8 +171,11 @@ namespace DailyNote
             // 便签与左侧导航
             stickies = Store.LoadStickies(cfg);
             lastStickiesUpdated = Store.StickiesUpdated(cfg);
+            todoPages = Store.LoadTodos(cfg);
+            lastTodosUpdated = Store.TodosUpdated(cfg);
             RenderDateList();
             RenderStickyList();
+            RenderTodoSidebar();
             UpdateLockButton();
             InitAppLockUI();
         }
@@ -477,6 +497,8 @@ namespace DailyNote
             MarkCurrentLeft();
 
             currentStickyId = null;   // 切回"按日期"模式
+            currentTodoId = null;
+            SetTodoModeUi(false);
             currentKey = key;
             currentDate = Store.DateOfKey(key).Date;
             currentFile = Store.FilePathFor(cfg, key);
@@ -591,7 +613,7 @@ namespace DailyNote
                 DateTime d = Store.DateOfKey(key);
                 if (filterYear > 0 && d.Year != filterYear) continue;
                 if (filterMonth > 0 && d.Month != filterMonth) continue;
-                bool active = currentStickyId == null && key == currentKey;
+                bool active = currentTodoId == null && currentStickyId == null && key == currentKey;
                 string label = key + (d.Date == DateTime.Today ? "  今天" : "");
                 string captured = key;
                 var b = MakeNavItem(label, "打开 " + key + "（右键：删除 / 调整时间）", active,
@@ -656,7 +678,11 @@ namespace DailyNote
             if (!Store.IsNoteKey(key)) return;
             var confirm = new ConfirmWindow(cfg, "确定删除「" + key + "」吗？此操作不可撤销。") { Owner = this };
             if (confirm.ShowDialog() != true) return;
-            bool wasCurrent = currentStickyId == null && currentKey == key;
+            var meta = Store.ReadNoteMeta(Store.FilePathFor(cfg, key));
+            if (meta.locked && !string.IsNullOrEmpty(meta.cipher))
+                if (!VerifyPasswordForDelete("删除加密速记 " + key,
+                        "这篇速记已单独加密，请输入密码确认删除", meta.cipher)) return;
+            bool wasCurrent = currentTodoId == null && currentStickyId == null && currentKey == key;
             Store.DeleteNote(cfg, key);
             if (wasCurrent) OpenToday(true);
             else RenderDateList();
@@ -674,23 +700,39 @@ namespace DailyNote
         {
             if (stickyList == null) return;
             stickyList.Children.Clear();
-            foreach (var st in stickies)
+            foreach (var st in stickies.OrderByDescending(x => x.pinned))
             {
-                bool active = currentStickyId == st.id;
-                var b = MakeNavItem("📌 " + st.name, "打开便签：" + st.name, active,
+                bool active = currentTodoId == null && currentStickyId == st.id;
+                var b = MakeNavItem(st.name, "打开便签：" + st.name, active,
                     (s, e) => OpenSticky(st.id));
+                if (st.pinned) b.FontWeight = FontWeights.SemiBold;
                 var cm = new ContextMenu
                 {
                     Style = (Style)Application.Current.Resources["NoteContextMenu"]
                 };
+                var pin = new MenuItem { Header = st.pinned ? "取消置顶" : "置顶" };
+                pin.Click += (s, e) => ToggleStickyPin(st.id);
                 var rn = new MenuItem { Header = "重命名" };
                 rn.Click += (s, e) => RenameSticky(st.id);
                 var del = new MenuItem { Header = "删除" };
                 del.Click += (s, e) => DeleteSticky(st.id);
-                cm.Items.Add(rn); cm.Items.Add(del);
+                cm.Items.Add(pin); cm.Items.Add(rn); cm.Items.Add(del);
                 b.ContextMenu = cm;
                 stickyList.Children.Add(b);
             }
+        }
+
+        /// <summary>置顶 / 取消置顶便签：置顶便签排在列表最前，偏好随整表同步到另一端。</summary>
+        private void ToggleStickyPin(string id)
+        {
+            var st = stickies.FirstOrDefault(x => x.id == id);
+            if (st == null) return;
+            st.pinned = !st.pinned;
+            st.updated = Store.NextUpdated(Store.StickiesUpdated(cfg), st.updated);
+            lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
+            RenderStickyList();
+            if (currentStickyId == id && dateBtn != null)
+                dateBtn.FontWeight = st.pinned ? FontWeights.SemiBold : FontWeights.Normal;
         }
 
         private void DateToggleBtn_Click(object sender, RoutedEventArgs e)
@@ -757,7 +799,10 @@ namespace DailyNote
         {
             if (dateScroll == null || listArea == null) return;
             double avail = Math.Max(80, listArea.ActualHeight);
-            dateScroll.MaxHeight = Math.Max(80, avail * 0.5);
+            double budget = Math.Max(120, avail - 96);
+            dateScroll.MaxHeight = Math.Max(48, budget * 0.40);
+            if (stickyScroll != null) stickyScroll.MaxHeight = Math.Max(48, budget * 0.30);
+            if (todoScroll != null) todoScroll.MaxHeight = Math.Max(48, budget * 0.30);
         }
 
         /// <summary>带动画收起/展开速记笔记或便签分组：对面板高度做插值，结束后回到 Auto。</summary>
@@ -934,6 +979,8 @@ namespace DailyNote
             MarkCurrentLeft();
             var st = stickies.FirstOrDefault(x => x.id == id);
             if (st == null) return;
+            currentTodoId = null;
+            SetTodoModeUi(false);
             currentStickyId = id;
             noteLocked = false; noteUnlocked = false; notePassword = null; noteCipher = "";
             loadingFile = true;
@@ -982,7 +1029,11 @@ namespace DailyNote
             noteBox.IsReadOnly = placeholder;
             lastSavedSig = placeholder ? "" : CurrentDocSig();
             UpdateLockButton();
-            if (dateBtn != null) dateBtn.Content = (st.locked && !string.IsNullOrEmpty(st.cipher) ? "🔒 " : "📌 ") + st.name;
+            if (dateBtn != null)
+            {
+                dateBtn.Content = (st.locked && !string.IsNullOrEmpty(st.cipher) ? "🔒 " : "") + st.name;
+                dateBtn.FontWeight = st.pinned ? FontWeights.SemiBold : FontWeights.Normal;
+            }
             RenderStickyList(); RenderDateList();
             // 点开的是单独加密的便签且尚未解锁：直接自动弹出密码框，不必再点工具栏的 🔒
             if (placeholder) AutoPromptUnlockIfLocked();
@@ -998,7 +1049,7 @@ namespace DailyNote
             st.updated = Store.NextUpdated(st.updated);
             lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
             RenderStickyList();
-            if (currentStickyId == id && dateBtn != null) dateBtn.Content = "📌 " + st.name;
+            if (currentStickyId == id && dateBtn != null) dateBtn.Content = st.name;
         }
 
         private void DeleteSticky(string id)
@@ -1007,10 +1058,617 @@ namespace DailyNote
             if (st == null) return;
             var confirm = new ConfirmWindow(cfg, "确定删除便签「" + st.name + "」吗？此操作不可撤销。") { Owner = this };
             if (confirm.ShowDialog() != true) return;
+            if (st.locked && !string.IsNullOrEmpty(st.cipher))
+                if (!VerifyPasswordForDelete("删除加密便签「" + st.name + "」",
+                        "该便签已单独加密，请输入密码确认删除", st.cipher)) return;
             stickies.Remove(st);
             lastStickiesUpdated = Store.SaveStickies(cfg, stickies);
             if (currentStickyId == id) OpenToday(true);
             else RenderStickyList();
+        }
+
+        // ---------- 待办（独立于速记、便签；提醒依赖程序常驻运行） ----------
+
+        /// <summary>切换主区显示：待办模式隐藏富文本编辑区与格式栏，显示待办面板。</summary>
+        private void SetTodoModeUi(bool todoOn)
+        {
+            if (todoPane == null) return;
+            todoPane.Visibility = todoOn ? Visibility.Visible : Visibility.Collapsed;
+            if (noteBox != null) noteBox.Visibility = todoOn ? Visibility.Collapsed : Visibility.Visible;
+            if (formatBar != null) formatBar.Visibility = todoOn ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private void EnsureTodoSectionExpanded()
+        {
+            if (!todoSectionCollapsed || todoScroll == null || todoToggleBtn == null) return;
+            todoSectionCollapsed = false;
+            todoToggleBtn.Content = "▾";
+            todoToggleBtn.ToolTip = "收起 / 展开待办";
+            todoScroll.BeginAnimation(FrameworkElement.HeightProperty, null);
+            todoScroll.Height = double.NaN;
+            todoScroll.Visibility = Visibility.Visible;
+        }
+
+        private void TodoToggleBtn_Click(object sender, RoutedEventArgs e)
+        {
+            todoSectionCollapsed = !todoSectionCollapsed;
+            todoToggleBtn.Content = todoSectionCollapsed ? "▸" : "▾";
+            todoToggleBtn.ToolTip = todoSectionCollapsed ? "展开待办" : "收起待办";
+            AnimateScrollViewerHeight(todoScroll, todoSectionCollapsed);
+        }
+
+        /// <summary>渲染左侧「待办」分区：每个待办页面一项，显示页名与未完成条数，右键重命名/删除。</summary>
+        private void RenderTodoSidebar()
+        {
+            if (todoList == null) return;
+            todoList.Children.Clear();
+            foreach (var pg in todoPages)
+            {
+                string id = pg.id;
+                int undone = pg.items.Count(x => !x.done && !string.IsNullOrWhiteSpace(x.text));
+                string label = pg.name + (undone > 0 ? "  · " + undone : "");
+                var b = MakeNavItem(label, "打开待办：" + pg.name, currentTodoId == id,
+                    (s, e) => OpenTodo(id));
+                b.ToolTip = "打开待办：" + pg.name + (undone > 0 ? "（剩 " + undone + " 项）" : "（已全部完成）");
+                var cm = new ContextMenu
+                {
+                    Style = (Style)Application.Current.Resources["NoteContextMenu"]
+                };
+                var rn = new MenuItem { Header = "重命名" };
+                rn.Click += (s, e) => RenameTodoPage(id);
+                var del = new MenuItem { Header = "删除" };
+                del.Click += (s, e) => DeleteTodoPage(id);
+                cm.Items.Add(rn); cm.Items.Add(del);
+                b.ContextMenu = cm;
+                todoList.Children.Add(b);
+            }
+            if (todoPages.Count == 0)
+            {
+                var hint = new TextBlock
+                {
+                    Text = "暂无待办页面，点 ＋ 新建",
+                    FontSize = 10.5,
+                    Margin = new Thickness(12, 2, 8, 6),
+                    TextWrapping = TextWrapping.Wrap
+                };
+                hint.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
+                todoList.Children.Add(hint);
+            }
+        }
+
+        /// <summary>打开指定待办页面：退出速记/便签模式，显示待办面板。</summary>
+        private void OpenTodo(string id, bool skipSave = false)
+        {
+            if (!skipSave) SaveCurrent();
+            MarkCurrentLeft();
+            var pg = todoPages.FirstOrDefault(x => x.id == id);
+            if (pg == null) return;
+            currentTodoId = id;
+            currentStickyId = null;
+            todoSaveTimer?.Stop();
+            EnsureTodoSectionExpanded();
+            SetTodoModeUi(true);
+            if (dateBtn != null)
+            {
+                dateBtn.Content = "待办 ▾";
+                dateBtn.ToolTip = "当前显示待办「" + pg.name + "」，点击切换日期";
+                dateBtn.FontWeight = FontWeights.Normal;
+            }
+            UpdateLockButton();
+            RenderTodoSidebar();
+            RenderDateList();
+            RenderStickyList();
+            RenderTodoPane();
+        }
+
+        private void NewTodoBtn_Click(object sender, RoutedEventArgs e)
+        {
+            var dlg = new InputDialog("新建待办", "待办页面名称：", "未命名待办") { Owner = this };
+            if (dlg.ShowDialog() != true) return;
+            string name = string.IsNullOrWhiteSpace(dlg.InputText) ? "未命名待办" : dlg.InputText.Trim();
+            var pg = new Store.TodoPage
+            {
+                id = "td_" + Guid.NewGuid().ToString("N").Substring(0, 14),
+                name = name,
+                items = new List<Store.TodoItem>(),
+                updated = Store.NextUpdated()
+            };
+            todoPages.Add(pg);
+            todoDirty = true;
+            FlushTodoSave();
+            OpenTodo(pg.id);
+            if (todoInput != null) todoInput.Focus();
+        }
+
+        private void TodoRenameBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (currentTodoId != null) RenameTodoPage(currentTodoId);
+        }
+
+        private void TodoDeleteBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (currentTodoId != null) DeleteTodoPage(currentTodoId);
+        }
+
+        private void RenameTodoPage(string id)
+        {
+            var pg = todoPages.FirstOrDefault(x => x.id == id);
+            if (pg == null) return;
+            var dlg = new InputDialog("重命名待办", "待办页面名称：", pg.name) { Owner = this };
+            if (dlg.ShowDialog() != true) return;
+            string name = string.IsNullOrWhiteSpace(dlg.InputText) ? pg.name : dlg.InputText.Trim();
+            if (name == pg.name) return;
+            pg.name = name;
+            TouchTodo(pg, null);
+            FlushTodoSave();
+            RenderTodoSidebar();
+            if (currentTodoId == id) RenderTodoPane();
+        }
+
+        private void DeleteTodoPage(string id)
+        {
+            var pg = todoPages.FirstOrDefault(x => x.id == id);
+            if (pg == null) return;
+            var confirm = new ConfirmWindow(cfg, "确定删除待办页面「" + pg.name + "」吗？其中的待办也会一并删除，此操作不可撤销。") { Owner = this };
+            if (confirm.ShowDialog() != true) return;
+            todoPages.Remove(pg);
+            todoDeletedIds.Add(pg.id);
+            foreach (string k in todoAlerted.Keys.Where(k => k.StartsWith(pg.id + "|")).ToList())
+                todoAlerted.Remove(k);
+            todoDirty = true;
+            FlushTodoSave();
+            RenderTodoSidebar();
+            if (currentTodoId == id)
+            {
+                currentTodoId = null;
+                todoSaveTimer?.Stop();
+                if (todoPages.Count > 0)
+                {
+                    OpenTodo(todoPages[0].id, true);
+                }
+                else
+                {
+                    SetTodoModeUi(false);
+                    string key = !string.IsNullOrEmpty(currentKey) ? currentKey : Store.NoteKeyFor(DateTime.Today, 0);
+                    OpenNote(key, false, true);
+                    RenderTodoSidebar();
+                }
+            }
+        }
+
+        /// <summary>渲染当前打开的待办页面：未完成在上、已完成在下，已完成项实心方框 + 删除线。</summary>
+        private void RenderTodoPane()
+        {
+            if (todoPane == null) return;
+            var pg = todoPages.FirstOrDefault(x => x.id == currentTodoId);
+            if (pg == null) return;
+            todoTitle.Text = pg.name;
+            todoTitle.ToolTip = pg.name;
+            todoActiveList.Children.Clear();
+            todoDoneList.Children.Clear();
+            var active = pg.items.Where(x => !x.done).ToList();
+            var done = pg.items.Where(x => x.done).OrderByDescending(x => x.doneAt ?? "").ToList();
+            foreach (var it in active) todoActiveList.Children.Add(BuildTodoRow(pg, it));
+            foreach (var it in done) todoDoneList.Children.Add(BuildTodoRow(pg, it));
+            todoActiveCount.Text = active.Count.ToString();
+            todoDoneCount.Text = done.Count.ToString();
+            todoEmptyHint.Visibility = active.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (pg.items.Count == 0) todoEmptyHint.Text = "还没有待办，写一条吧";
+            else if (done.Count > 0) todoEmptyHint.Text = "未完成的都处理完啦";
+            else todoEmptyHint.Text = "还没有未完成的待办";
+            todoDoneEmptyHint.Visibility = done.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private Border BuildTodoRow(Store.TodoPage pg, Store.TodoItem it)
+        {
+            bool done = it.done;
+            var row = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(12, 9, 8, 9),
+                Margin = new Thickness(0, 0, 0, 7)
+            };
+            row.SetResourceReference(Border.BackgroundProperty, done ? "SoftBg" : "CardBg");
+            row.SetResourceReference(Border.BorderBrushProperty, "SoftBorder");
+
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // 完成框：未完成空心描边，完成后实心强调色 + 白色对勾
+            var cb = new Button
+            {
+                Style = (Style)Application.Current.Resources["TodoCheckBtn"],
+                Content = "✓",
+                Tag = done ? "done" : null,
+                Foreground = done ? Brushes.White : Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = done ? "标记为未完成" : "标记为完成"
+            };
+            if (done)
+            {
+                cb.Background = (Brush)Application.Current.Resources["Accent"];
+                cb.BorderBrush = cb.Background;
+            }
+            cb.Click += (s, e) => ToggleTodoItem(pg, it);
+            Grid.SetColumn(cb, 0);
+            g.Children.Add(cb);
+
+            var tb = new TextBox
+            {
+                Text = it.text ?? "",
+                BorderThickness = new Thickness(0),
+                Background = Brushes.Transparent,
+                Padding = new Thickness(0, 0, 4, 0),
+                Margin = new Thickness(10, 0, 8, 0),
+                FontSize = 13.5,
+                TextWrapping = TextWrapping.Wrap,
+                AcceptsReturn = false,
+                VerticalAlignment = VerticalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                MinHeight = 22,
+                FocusVisualStyle = null,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            tb.SetResourceReference(TextBox.ForegroundProperty, done ? "TextMuted" : "TextPrimary");
+            tb.SetResourceReference(TextBox.CaretBrushProperty, "TextPrimary");
+            if (done) tb.TextDecorations = TextDecorations.Strikethrough;
+            tb.TextChanged += (s, e) =>
+            {
+                if (it.text == tb.Text) return;
+                it.text = tb.Text;
+                TouchTodo(pg, it);
+            };
+            tb.LostFocus += (s, e) =>
+            {
+                if (string.IsNullOrWhiteSpace(it.text) && string.IsNullOrEmpty(it.remindAt) && !it.done)
+                {
+                    // 空内容且无提醒的待办在失焦时自动移除，与飞牛端保持一致
+                    pg.items.Remove(it);
+                    TouchTodo(pg, null);
+                    FlushTodoSave();
+                    RenderTodoSidebar();
+                    RenderTodoPane();
+                    return;
+                }
+                string trimmed = (it.text ?? "").Trim();
+                if (trimmed != it.text)
+                {
+                    it.text = trimmed;
+                    tb.Text = trimmed;
+                    TouchTodo(pg, it);
+                }
+                FlushTodoSave();
+            };
+            tb.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+                {
+                    e.Handled = true;
+                    FlushTodoSave();
+                    if (todoInput != null) todoInput.Focus();
+                }
+            };
+            Grid.SetColumn(tb, 1);
+            g.Children.Add(tb);
+
+            // 右侧：提醒胶囊（未完成）/ 完成时间（已完成）
+            if (!done)
+            {
+                string label;
+                string tag;
+                string tip;
+                TodoRemindVisual(it, out label, out tag, out tip);
+                var rb = new Button
+                {
+                    Style = (Style)Application.Current.Resources["TodoPillBtn"],
+                    Content = label,
+                    Tag = string.IsNullOrEmpty(tag) ? null : tag,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 2, 0),
+                    ToolTip = tip
+                };
+                rb.Click += (s, e) => EditTodoReminder(pg.id, it.id);
+                Grid.SetColumn(rb, 2);
+                g.Children.Add(rb);
+            }
+            else
+            {
+                DateTime doneDt;
+                if (!string.IsNullOrWhiteSpace(it.doneAt) &&
+                    DateTime.TryParse(it.doneAt, CultureInfo.InvariantCulture, DateTimeStyles.None, out doneDt))
+                {
+                    var dtb = new TextBlock
+                    {
+                        Text = doneDt.Year == DateTime.Now.Year ? doneDt.ToString("MM-dd HH:mm") : doneDt.ToString("yyyy-MM-dd"),
+                        FontSize = 10.5,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, 0, 4, 0),
+                        ToolTip = "完成于 " + doneDt.ToString("yyyy-MM-dd HH:mm")
+                    };
+                    dtb.SetResourceReference(TextBlock.ForegroundProperty, "TextFaint");
+                    Grid.SetColumn(dtb, 2);
+                    g.Children.Add(dtb);
+                }
+            }
+
+            var del = new Button
+            {
+                Style = (Style)Application.Current.Resources["ToolBtn"],
+                Content = "✕",
+                FontSize = 11,
+                Width = 24,
+                Height = 24,
+                Padding = new Thickness(0),
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "删除这条待办"
+            };
+            del.SetResourceReference(Control.ForegroundProperty, "TextMuted");
+            del.Click += (s, e) => DeleteTodoItem(pg.id, it.id);
+            Grid.SetColumn(del, 3);
+            g.Children.Add(del);
+
+            row.Child = g;
+            return row;
+        }
+
+        private void TodoRemindVisual(Store.TodoItem it, out string label, out string tag, out string tip)
+        {
+            tag = "";
+            tip = "点击设置提醒时间";
+            if (string.IsNullOrWhiteSpace(it.remindAt))
+            {
+                label = "⏰ 提醒";
+                return;
+            }
+            DateTime dt;
+            if (!TodoReminderDialog.ParseRemind(it.remindAt, out dt))
+            {
+                label = "⏰ " + it.remindAt;
+                tag = "has";
+                tip = "提醒时间：" + it.remindAt;
+                return;
+            }
+            string whenFull = dt.ToString("yyyy-MM-dd HH:mm");
+            string whenShort = dt.Year == DateTime.Now.Year ? dt.ToString("MM-dd HH:mm") : whenFull;
+            if (it.reminded)
+            {
+                label = "🔔 已提醒";
+                tip = "已提醒 · " + whenFull + "（点击修改）";
+                return;
+            }
+            if (dt <= DateTime.Now)
+            {
+                label = "⏰ 已到点";
+                tag = "past";
+                tip = "提醒时间 " + whenFull + " 已到点（点击修改）";
+                return;
+            }
+            label = "⏰ " + whenShort;
+            tag = "has";
+            tip = "提醒时间：" + whenFull + "（点击修改）";
+        }
+
+        private void TodoInput_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (todoInputHint == null || todoInput == null) return;
+            todoInputHint.Visibility = string.IsNullOrEmpty(todoInput.Text) ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void TodoAddBtn_Click(object sender, RoutedEventArgs e)
+        {
+            AddTodoFromInput();
+        }
+
+        private void TodoInput_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                AddTodoFromInput();
+            }
+        }
+
+        private void AddTodoFromInput()
+        {
+            if (todoInput == null) return;
+            string text = (todoInput.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(text)) return;
+            var pg = todoPages.FirstOrDefault(x => x.id == currentTodoId);
+            if (pg == null) return;
+            string now = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+            string stamp = Store.NextUpdated(pg.updated);
+            var it = new Store.TodoItem
+            {
+                id = "ti_" + Guid.NewGuid().ToString("N").Substring(0, 14),
+                text = text,
+                done = false,
+                doneAt = "",
+                remindAt = "",
+                reminded = false,
+                created = now,
+                updated = stamp
+            };
+            pg.items.Add(it);
+            pg.updated = stamp;
+            todoDirty = true;
+            todoInput.Text = "";
+            FlushTodoSave();
+            RenderTodoSidebar();
+            RenderTodoPane();
+            todoInput.Focus();
+        }
+
+        /// <summary>更新页面/条目时间戳并标记待保存；文本输入使用 800ms 防抖写盘。</summary>
+        private void TouchTodo(Store.TodoPage pg, Store.TodoItem it)
+        {
+            string stamp = it != null
+                ? Store.NextUpdated(pg.updated, it.updated ?? "")
+                : Store.NextUpdated(pg.updated);
+            pg.updated = stamp;
+            if (it != null) it.updated = stamp;
+            todoDirty = true;
+            if (todoSaveTimer != null)
+            {
+                todoSaveTimer.Stop();
+                todoSaveTimer.Start();
+            }
+        }
+
+        /// <summary>把待办写盘（仅在有改动时写，避免无谓刷新 updated 触发对端重载）。</summary>
+        private void FlushTodoSave()
+        {
+            if (todoSaveTimer != null) todoSaveTimer.Stop();
+            if (!todoDirty) return;
+            try
+            {
+                // 写盘前若磁盘被对端改过：先并入对端新增的页面（本地已删除的页面除外），避免整表写回时丢失
+                string diskTop = Store.TodosUpdated(cfg);
+                if (!string.IsNullOrEmpty(diskTop) && diskTop != lastTodosUpdated)
+                {
+                    foreach (var dp in Store.LoadTodos(cfg))
+                    {
+                        if (todoDeletedIds.Contains(dp.id)) continue;
+                        if (!todoPages.Any(x => x.id == dp.id)) todoPages.Add(dp);
+                    }
+                }
+            }
+            catch { }
+            todoDirty = false;
+            var before = todoPages.ToList();
+            string updated = Store.SaveTodos(cfg, todoPages);
+            if (string.IsNullOrEmpty(updated))
+            {
+                todoDirty = true;
+                return;
+            }
+            lastTodosUpdated = updated;
+            todoDeletedIds.Clear();
+            // 保存时若某些页面被磁盘上更新的版本替换，重绘以显示最终内容
+            if (!todoPages.SequenceEqual(before))
+            {
+                RenderTodoSidebar();
+                if (currentTodoId != null) RenderTodoPane();
+            }
+        }
+
+        private void ToggleTodoItem(Store.TodoPage pg, Store.TodoItem it)
+        {
+            it.done = !it.done;
+            it.doneAt = it.done ? DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") : "";
+            TouchTodo(pg, it);
+            FlushTodoSave();
+            RenderTodoSidebar();
+            RenderTodoPane();
+        }
+
+        private void DeleteTodoItem(string pageId, string itemId)
+        {
+            var pg = todoPages.FirstOrDefault(x => x.id == pageId);
+            if (pg == null) return;
+            var it = pg.items.FirstOrDefault(x => x.id == itemId);
+            if (it == null) return;
+            pg.items.Remove(it);
+            foreach (string k in todoAlerted.Keys.Where(k => k.StartsWith(pageId + "|" + itemId + "|")).ToList())
+                todoAlerted.Remove(k);
+            TouchTodo(pg, null);
+            FlushTodoSave();
+            RenderTodoSidebar();
+            RenderTodoPane();
+            ShowToast("已删除待办");
+        }
+
+        private void EditTodoReminder(string pageId, string itemId)
+        {
+            var pg = todoPages.FirstOrDefault(x => x.id == pageId);
+            if (pg == null) return;
+            var it = pg.items.FirstOrDefault(x => x.id == itemId);
+            if (it == null) return;
+            var dlg = new TodoReminderDialog(it.text, it.remindAt) { Owner = this };
+            if (dlg.ShowDialog() != true) return;
+            if (dlg.Cleared)
+            {
+                if (string.IsNullOrWhiteSpace(it.remindAt) && !it.reminded) return;
+                it.remindAt = "";
+                it.reminded = false;
+                ClearTodoAlerted(pageId, itemId);
+                TouchTodo(pg, it);
+                FlushTodoSave();
+                RenderTodoPane();
+                ShowToast("已清除提醒");
+                return;
+            }
+            if (dlg.RemindAt == it.remindAt) return;
+            it.remindAt = dlg.RemindAt;
+            it.reminded = false;
+            ClearTodoAlerted(pageId, itemId);
+            TouchTodo(pg, it);
+            FlushTodoSave();
+            RenderTodoSidebar();
+            RenderTodoPane();
+            // 设到当前分钟或更早的时间会立即触发提醒
+            CheckTodoReminders();
+        }
+
+        private void ClearTodoAlerted(string pageId, string itemId)
+        {
+            string prefix = pageId + "|" + itemId + "|";
+            foreach (string k in todoAlerted.Keys.Where(k => k.StartsWith(prefix)).ToList())
+                todoAlerted.Remove(k);
+        }
+
+        /// <summary>检查到点且未完成、尚未提醒过的待办：标记 reminded 并回写，然后气泡 + 提示音 + 应用内提示。</summary>
+        private void CheckTodoReminders()
+        {
+            if (todoPages == null || todoPages.Count == 0) return;
+            DateTime now = DateTime.Now;
+            var due = new List<KeyValuePair<Store.TodoPage, Store.TodoItem>>();
+            foreach (var pg in todoPages)
+            {
+                foreach (var it in pg.items)
+                {
+                    if (it.done || string.IsNullOrWhiteSpace(it.remindAt) || it.reminded) continue;
+                    DateTime dt;
+                    if (!TodoReminderDialog.ParseRemind(it.remindAt, out dt)) continue;
+                    if (dt > now) continue;
+                    string key = pg.id + "|" + it.id + "|" + it.remindAt;
+                    if (todoAlerted.ContainsKey(key)) continue;
+                    todoAlerted[key] = "1";
+                    it.reminded = true;
+                    TouchTodo(pg, it);
+                    due.Add(new KeyValuePair<Store.TodoPage, Store.TodoItem>(pg, it));
+                }
+            }
+            if (due.Count == 0) return;
+            FlushTodoSave();
+            foreach (var pair in due) NotifyTodo(pair.Key, pair.Value);
+            RenderTodoSidebar();
+            // 正在待办里打字时不重绘面板，避免抢焦点；状态标签会在下次操作/切换时刷新
+            if (currentTodoId != null && !todoPane.IsKeyboardFocusWithin) RenderTodoPane();
+        }
+
+        private void NotifyTodo(Store.TodoPage pg, Store.TodoItem it)
+        {
+            string title = "待办提醒 · " + pg.name;
+            string msg = string.IsNullOrWhiteSpace(it.text) ? "你有一条待办到时间了" : it.text.Trim();
+            try
+            {
+                if (trayIcon != null)
+                {
+                    trayIcon.Visible = true;
+                    trayIcon.BalloonTipTitle = title;
+                    trayIcon.BalloonTipText = msg;
+                    trayIcon.BalloonTipIcon = System.Windows.Forms.ToolTipIcon.Info;
+                    trayIcon.ShowBalloonTip(8000);
+                }
+            }
+            catch { }
+            try { System.Media.SystemSounds.Exclamation.Play(); } catch { }
+            ShowToast("⏰ " + title + "：" + msg);
         }
 
         /// <summary>当前文档内容签名（加密态 + 富文本 HTML + 纯文本）：未变化时自动保存直接跳过。</summary>
@@ -1031,6 +1689,11 @@ namespace DailyNote
         private void SaveCurrent()
         {
             saveTimer.Stop();
+            if (currentTodoId != null)
+            {
+                FlushTodoSave();
+                return;
+            }
             if (loadingFile || noteBox.Document == null) return;
             if (currentStickyId != null)
             {
@@ -1085,6 +1748,8 @@ namespace DailyNote
         {
             try
             {
+                // 提醒检查不受输入/保存状态影响：到点即提醒一次
+                CheckTodoReminders();
                 if (loadingFile || applyingRemote || imeComposing || saveTimer.IsEnabled) return;
 
                 // 飞牛端新建 yyyy-MM-dd-N 后，侧栏列表自动刷新（便签模式下也刷新）
@@ -1094,6 +1759,34 @@ namespace DailyNote
                     if (searchBox != null && !string.IsNullOrWhiteSpace(searchBox.Text))
                         RenderSearchResults(searchBox.Text);
                 }
+
+                // 待办同步：无论当前在速记、便签还是待办模式，都轮询 todos.hx 的 updated
+                string tUpdated = Store.TodosUpdated(cfg);
+                if (!string.IsNullOrEmpty(tUpdated) && tUpdated != lastTodosUpdated &&
+                    !todoDirty && !(todoSaveTimer != null && todoSaveTimer.IsEnabled))
+                {
+                    todoPages = Store.LoadTodos(cfg);
+                    lastTodosUpdated = tUpdated;
+                    if (currentTodoId != null && todoPages.All(x => x.id != currentTodoId))
+                    {
+                        // 当前待办页被对端删除：切到第一页，没有页面则回到速记
+                        if (todoPages.Count > 0) OpenTodo(todoPages[0].id, true);
+                        else
+                        {
+                            currentTodoId = null;
+                            SetTodoModeUi(false);
+                            if (!string.IsNullOrEmpty(currentKey)) OpenNote(currentKey, false, true);
+                            else OpenToday(false);
+                        }
+                    }
+                    else
+                    {
+                        RenderTodoSidebar();
+                        // 正在待办里输入文字时不重绘面板，避免打断输入和丢焦点
+                        if (currentTodoId != null && !todoPane.IsKeyboardFocusWithin) RenderTodoPane();
+                    }
+                }
+                if (currentTodoId != null) return;
 
                 // 便签模式：检测 stickies.hx 的 updated 是否被飞牛端改过
                 if (currentStickyId != null)
@@ -1279,6 +1972,7 @@ namespace DailyNote
         {
             SaveWindowBounds();
             SaveCurrent();
+            todoSaveTimer?.Stop();
             dayTimer?.Stop();
             linkTimer?.Stop();
             syncTimer?.Stop();
@@ -1522,6 +2216,7 @@ namespace DailyNote
                 Topmost = pinned;
                 Activate();
                 if (AppLockEnabled()) ShowAppLockCover();
+                else if (currentTodoId != null) todoInput.Focus();
                 else noteBox.Focus();
             }));
         }
@@ -1545,6 +2240,9 @@ namespace DailyNote
                 }
                 catch { }
             }
+            // 主题切换后待办里的静态画刷（实心方框等）按新主题重绘
+            if (todoList != null && todoPages != null) RenderTodoSidebar();
+            if (currentTodoId != null && todoPane != null) RenderTodoPane();
         }
 
         public void PreviewTheme(Store.Settings preview)
@@ -1950,6 +2648,12 @@ namespace DailyNote
         private void UpdateLockButton()
         {
             if (lockItemBtn == null) return;
+            if (currentTodoId != null)
+            {
+                lockItemBtn.Content = "🔒";
+                lockItemBtn.ToolTip = "待办页面不支持单独加密";
+                return;
+            }
             bool locked = false, unlocked = false, sticky = false;
             if (currentStickyId != null)
             {
@@ -1969,6 +2673,24 @@ namespace DailyNote
             lockItemBtn.Content = unlocked ? "🔓" : "🔒";
             string desc = !locked ? "给当前速记 / 便签单独加密" : (unlocked ? "取消加密（移除密码保护）" : "输入密码解锁");
             lockItemBtn.ToolTip = (sticky ? "便签：" : "速记：") + desc;
+        }
+
+        /// <summary>删除加密速记 / 便签前重新验证密码（不复用已解锁的口令缓存，防止他人误删）。</summary>
+        private bool VerifyPasswordForDelete(string title, string label, string cipher)
+        {
+            if (string.IsNullOrEmpty(cipher)) return true;
+            while (true)
+            {
+                string pwd = PromptPassword(title, label);
+                if (pwd == null) return false;
+                try
+                {
+                    string dh, dt;
+                    DnCrypto.DecryptItem(pwd, cipher, out dh, out dt);
+                    return true;
+                }
+                catch { ShowToast("密码错误，请重试"); }
+            }
         }
 
         private string PromptPassword(string title, string label)
@@ -2065,7 +2787,7 @@ namespace DailyNote
                     lastSavedSig = CurrentDocSig();
                     ResetUndoStack();
                     UpdateLockButton();
-                    if (dateBtn != null) dateBtn.Content = "📌 " + st.name;
+                    if (dateBtn != null) dateBtn.Content = st.name;
                     ShowToast("已解锁");
                     noteBox.Focus();
                     return;
@@ -2227,48 +2949,128 @@ namespace DailyNote
         }
 
         // ---------- 粘贴图片 / 自动超链接 ----------
+        private static void PasteDebug(string msg)
+        {
+            // 仅记录异常，避免把笔记正文长期写入日志文件
+            if (!msg.StartsWith("ERR") && !msg.StartsWith("INSERT_ERR") && !msg.StartsWith("PREVIEW_ERR")) return;
+            try { System.IO.File.AppendAllText(@"C:\Users\Public\dn_paste_debug.log",
+                DateTime.Now.ToString("HH:mm:ss") + " " + msg + "\r\n", System.Text.Encoding.UTF8); }
+            catch { }
+        }
+
+        private long _lastPasteStamp;
+
+        private bool PasteTargetActive()
+        {
+            return noteBox.IsKeyboardFocusWithin || (noteMenu != null && noteMenu.IsOpen);
+        }
+
+        /// <summary>命令级兜底：Ctrl+V 与右键菜单「粘贴」都会走这里，早于 WPF 默认富文本粘贴。</summary>
+        private void OnPreviewPasteExecuted(object sender, ExecutedRoutedEventArgs e)
+        {
+            if (e.Command != ApplicationCommands.Paste || !PasteTargetActive()) return;
+            try
+            {
+                IDataObject data = Clipboard.GetDataObject();
+                if (data != null && TryHandlePasteData(data, "PREVIEW"))
+                {
+                    e.Handled = true;
+                    PasteDebug("PREVIEW handled");
+                }
+            }
+            catch (Exception ex) { PasteDebug("PREVIEW_ERR " + ex); }
+        }
+
         private void NoteBox_Pasting(object sender, DataObjectPastingEventArgs e)
         {
-            if (e.DataObject.GetDataPresent(DataFormats.Bitmap))
+            if (!PasteTargetActive()) return;
+            PasteDebug("ENTRY sender=" + (sender == null ? "null" : sender.GetType().Name));
+            if (TryHandlePasteData(e.DataObject, "PASTING"))
+            {
+                e.CancelCommand();
+                e.Handled = true;
+            }
+        }
+
+        /// <summary>统一处理粘贴内容：返回 true 表示已接管，需取消默认粘贴。</summary>
+        private bool TryHandlePasteData(IDataObject data, string source)
+        {
+            if (data == null) return false;
+            long stamp = DateTime.UtcNow.Ticks;
+            if (stamp - _lastPasteStamp < TimeSpan.TicksPerMillisecond * 150) return false;
+            // Excel / WPS 多单元格或任意多行文本：优先按纯文本粘贴
+            // （Excel 复制时剪贴板同时含 Bitmap，必须先判定表格文本，否则会被当成图片插入）
+            try
+            {
+                string text = "";
+                if (data.GetDataPresent(DataFormats.UnicodeText))
+                    text = data.GetData(DataFormats.UnicodeText) as string ?? "";
+                if (string.IsNullOrEmpty(text) && data.GetDataPresent(DataFormats.Text))
+                    text = data.GetData(DataFormats.Text) as string ?? "";
+                string html = "";
+                if (data.GetDataPresent(DataFormats.Html))
+                    html = data.GetData(DataFormats.Html) as string ?? "";
+                string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+                // 表格 / 网页富文本列表（<p>/<div>/<li>/<br>）都按多行纯文本处理，
+                // 否则剪贴板只提供 HTML 块时 WPF 默认富文本粘贴会丢掉自动编号并带入外部字体样式。
+                bool htmlBlocks = System.Text.RegularExpressions.Regex.IsMatch(html ?? "",
+                        @"<table\b|<tr\b|<td\b|<th\b|urn:schemas-microsoft-com:office:excel|ProgId[^""']*Excel",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase) ||
+                    System.Text.RegularExpressions.Regex.Matches(html ?? "",
+                        @"<p\b|<div\b|<li\b|<br\s*/?>", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count >= 2;
+                bool textMultiline = normalized.Contains("\t") || normalized.TrimEnd('\n').Contains("\n");
+                if (htmlBlocks && !textMultiline)
+                {
+                    string fromHtml = HtmlToPlainLines(html);
+                    if (!string.IsNullOrWhiteSpace(fromHtml)) normalized = fromHtml;
+                }
+                PasteDebug(source + " textLen=" + text.Length + " htmlLen=" + html.Length
+                    + " htmlBlocks=" + htmlBlocks + " textMultiline=" + textMultiline);
+                if (!string.IsNullOrEmpty(normalized) && (htmlBlocks || textMultiline))
+                {
+                    _lastPasteStamp = DateTime.UtcNow.Ticks;
+                    PasteDebug("HANDLED plainText lines=" + normalized.Split('\n').Length);
+                    InsertPlainTextAtCaret(normalized);
+                    MarkEdited();
+                    ShowToast("已按纯文本粘贴");
+                    return true;
+                }
+            }
+            catch (Exception ex) { PasteDebug("ERR " + ex); }
+            // 纯图片（截图等，不带表格/多行文本）：插入图片
+            if (data.GetDataPresent(DataFormats.Bitmap))
             {
                 try
                 {
-                    var bmp = e.DataObject.GetData(DataFormats.Bitmap) as BitmapSource;
+                    var bmp = data.GetData(DataFormats.Bitmap) as BitmapSource;
                     if (bmp != null)
                     {
+                        _lastPasteStamp = DateTime.UtcNow.Ticks;
                         BitmapImage bi = RichText.BitmapToImage(bmp);
                         InsertImageAtCaret(bi, bi.PixelWidth, bi.PixelHeight);
-                        e.CancelCommand();
                         ShowToast("已插入图片");
-                        return;
+                        return true;
                     }
                 }
                 catch { }
             }
-            // Excel / WPS 多单元格或任意多行文本：按纯文本粘贴（保留制表符分列、换行分行）
-            try
-            {
-                string text = "";
-                if (e.DataObject.GetDataPresent(DataFormats.UnicodeText))
-                    text = e.DataObject.GetData(DataFormats.UnicodeText) as string ?? "";
-                if (string.IsNullOrEmpty(text) && e.DataObject.GetDataPresent(DataFormats.Text))
-                    text = e.DataObject.GetData(DataFormats.Text) as string ?? "";
-                if (string.IsNullOrEmpty(text)) return;
-                string html = "";
-                if (e.DataObject.GetDataPresent(DataFormats.Html))
-                    html = e.DataObject.GetData(DataFormats.Html) as string ?? "";
-                string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-                bool tableLike = System.Text.RegularExpressions.Regex.IsMatch(html ?? "",
-                        @"<table\b|<tr\b|<td\b|<th\b|urn:schemas-microsoft-com:office:excel|ProgId[^""']*Excel",
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase) ||
-                    normalized.Contains("\t") || normalized.TrimEnd('\n').Contains("\n");
-                if (!tableLike) return;
-                e.CancelCommand();
-                InsertPlainTextAtCaret(normalized);
-                MarkEdited();
-                ShowToast("已按纯文本粘贴");
-            }
-            catch { }
+            return false;
+        }
+
+        /// <summary>从剪贴板 CF_HTML 提取按行分隔的纯文本（供无 text/plain 换行的富文本列表使用）。</summary>
+        private static string HtmlToPlainLines(string html)
+        {
+            if (string.IsNullOrEmpty(html)) return "";
+            string s = System.Text.RegularExpressions.Regex.Replace(html,
+                @"(?is)<(head|style|script)\b[^>]*>.*?</\1>", " ");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"(?i)<br\s*/?>", "\u0001");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"(?i)</?(p|div|li|tr|h[1-6])\b[^>]*>", "\n");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"(?i)</t[dh]>", "\t");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"\n{2,}", "\n");
+            s = s.Replace("\u0001", "\n");
+            s = System.Text.RegularExpressions.Regex.Replace(s, @"<[^>]+>", "");
+            s = System.Net.WebUtility.HtmlDecode(s);
+            return s.Replace("\r\n", "\n").Replace('\r', '\n').Trim('\n');
         }
 
         private static Paragraph MakePlainParagraph(string s)
@@ -2315,21 +3117,61 @@ namespace DailyNote
                 string before = visible.Substring(0, rawOff);
                 string after = visible.Substring(rawOff);
                 string[] lines = text.Split('\n');
-                var created = new List<Paragraph>();
-                if (lines.Length == 1)
+                // 多行纯文本粘贴（如 Excel 多单元格）：每一行换行都按回车编号规则自动延续编号
+                string[] prefixes = lines.Length > 1 ? new string[lines.Length] : null;
+                if (prefixes != null)
                 {
-                    created.Add(MakePlainParagraph(before + lines[0] + after));
+                    string cur = null;
+                    int start = 0;
+                    bool exitList;
+                    string ignored;
+                    bool b1 = AutoNumber.TryGetNextPrefix(before, cfg.number_rules, out ignored, out exitList);
+                    PasteDebug("SEED before=[" + before.Replace("\n", "\\n") + "] hit=" + b1
+                        + " exit=" + exitList + " next=" + ignored + " lines0=[" + lines[0] + "]");
+                    // 先以光标所在行作种子（第一行拼在该行后），否则以粘贴首行作种子
+                    // 注意 before 可能只是纯编号行（如 "3."），此时 TryGetNextPrefix 会报 exitList=true，
+                    // 但第一行填入后该行才完整，续编种子必须是 before + lines[0]，不能当成退出列表。
+                    if (b1)
+                    { cur = before + lines[0]; start = 1; }
+                    else if (AutoNumber.TryGetNextPrefix(lines[0], cfg.number_rules, out ignored, out exitList) && !exitList)
+                    { cur = lines[0]; start = 0; }
+                    PasteDebug("SEED_RESULT cur=" + (cur ?? "(null)") + " start=" + start);
+                    if (cur != null)
+                    {
+                        for (int i = start; i < lines.Length; i++)
+                        {
+                            // Excel 一列单元格复制时常常夹带空行：空行不打断编号延续，也不能把 cur 置空
+                            if (string.IsNullOrWhiteSpace(lines[i])) continue;
+                            // 行内已自带编号则原样保留，并作为后续续编的种子，避免重复加编号
+                            int lead = AutoNumber.LeadingNumberLength(lines[i], cfg.number_rules);
+                            if (lead > 0 && !string.IsNullOrWhiteSpace(lines[i].Substring(lead)))
+                            { cur = lines[i]; continue; }
+                            string np;
+                            bool ex;
+                            if (!AutoNumber.TryGetNextPrefix(cur, cfg.number_rules, out np, out ex) || ex)
+                                break;
+                            prefixes[i] = np;
+                            cur = np + lines[i];
+                        }
+                    }
                 }
-                else
+                PasteDebug("PREFIXES " + (prefixes == null ? "(null)" : string.Join("|", prefixes)));
+                var created = new List<Paragraph>();
+                for (int i = 0; i < lines.Length; i++)
                 {
-                    created.Add(MakePlainParagraph(before + lines[0]));
-                    for (int i = 1; i < lines.Length - 1; i++) created.Add(MakePlainParagraph(lines[i]));
-                    created.Add(MakePlainParagraph(lines[lines.Length - 1] + after));
+                    string part = (i == 0 ? before : (prefixes != null ? prefixes[i] ?? "" : ""))
+                                + lines[i] + (i == lines.Length - 1 ? after : "");
+                    created.Add(MakePlainParagraph(part));
                 }
                 foreach (var np in created) noteBox.Document.Blocks.InsertBefore(p, np);
                 noteBox.Document.Blocks.Remove(p);
+                // 列表中间粘贴时，后续同规则编号自动顺延（末尾粘贴不重排，保留用户手写起始号）
+                if (prefixes != null && (created[created.Count - 1].NextBlock != null || !string.IsNullOrWhiteSpace(after)))
+                    ApplyRenumberAll();
                 var lastP = created[created.Count - 1];
-                int caretOff = lines.Length == 1 ? (before.Length + lines[0].Length) : lines[lines.Length - 1].Length;
+                string lastLineText = new TextRange(lastP.ContentStart, lastP.ContentEnd).Text ?? "";
+                int prefixLen = prefixes != null ? AutoNumber.LeadingNumberLength(lastLineText, cfg.number_rules) : 0;
+                int caretOff = (lines.Length == 1 ? before.Length : prefixLen) + lines[lines.Length - 1].Length;
                 try
                 {
                     var run = lastP.Inlines.FirstInline as Run;
@@ -2342,7 +3184,7 @@ namespace DailyNote
                 }
                 catch { noteBox.CaretPosition = lastP.ContentEnd; }
             }
-            catch { }
+            catch (Exception ex) { PasteDebug("INSERT_ERR " + ex); }
         }
 
         // ---------- 插入图片 ----------
@@ -2655,6 +3497,51 @@ namespace DailyNote
             catch { }
         }
 
+        /// <summary>双击笔记中的图片：用系统默认图片浏览器打开原图预览。</summary>
+        private void NoteBox_PreviewMouseDoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            try
+            {
+                DependencyObject src = e.OriginalSource as DependencyObject;
+                Image img = null;
+                while (src != null)
+                {
+                    if (src is Image found) { img = found; break; }
+                    // Run / Paragraph 等 TextElement 不是 Visual，不能传给 VisualTreeHelper.GetParent，
+                    // 否则双击普通文字会抛 InvalidOperationException 导致闪退。
+                    if (src is Visual || src is System.Windows.Media.Media3D.Visual3D)
+                        src = VisualTreeHelper.GetParent(src);
+                    else if (src is System.Windows.Documents.TextElement te)
+                        src = te.Parent;
+                    else
+                        src = LogicalTreeHelper.GetParent(src);
+                }
+                if (img == null || img.Source == null) return;
+                e.Handled = true;
+                string path = null;
+                if (img.Source is BitmapImage bi)
+                {
+                    if (bi.UriSource != null && bi.UriSource.IsFile)
+                        path = bi.UriSource.LocalPath;
+                    else if (bi.StreamSource is System.IO.FileStream fs && !string.IsNullOrEmpty(fs.Name))
+                        path = fs.Name;
+                }
+                if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path))
+                {
+                    var bs = img.Source as BitmapSource;
+                    if (bs == null) return;
+                    string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "DailyNotePreview");
+                    System.IO.Directory.CreateDirectory(dir);
+                    path = System.IO.Path.Combine(dir, "preview_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".png");
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bs));
+                    using (var st = System.IO.File.Create(path)) encoder.Save(st);
+                }
+                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            }
+            catch { /* 双击普通文本或图片不可预览时安全忽略，不影响编辑 */ }
+        }
+
         private void NoteBox_LinkClick(object sender, RoutedEventArgs e)
         {
             var link = e.OriginalSource as Hyperlink;
@@ -2747,10 +3634,14 @@ namespace DailyNote
                 bool keyChanged = oldKeySig != newKeySig;
                 if (keyChanged)
                 {
-                    // 访问密钥/同步账号变化：重新加载便签与速记（只显示密钥一致的条目）
+                    // 访问密钥/同步账号变化：重新加载便签、待办与速记（只显示密钥一致的条目）
                     stickies = Store.LoadStickies(cfg);
                     lastStickiesUpdated = Store.StickiesUpdated(cfg);
+                    todoPages = Store.LoadTodos(cfg);
+                    lastTodosUpdated = Store.TodosUpdated(cfg);
                     currentStickyId = null;
+                    currentTodoId = null;
+                    SetTodoModeUi(false);
                 }
                 if (Store.GetDataFolder(cfg) != oldFolder || keyChanged) OpenToday(true);
                 if (RuleSignature(cfg) != oldRule && !string.IsNullOrEmpty(RichText.GetText(noteBox.Document)))
@@ -2763,10 +3654,28 @@ namespace DailyNote
             {
                 stickies = Store.LoadStickies(cfg);
                 lastStickiesUpdated = Store.StickiesUpdated(cfg);
-                if (currentStickyId != null) OpenSticky(currentStickyId, true);
+                todoPages = Store.LoadTodos(cfg);
+                lastTodosUpdated = Store.TodosUpdated(cfg);
+                todoDirty = false;
+                todoDeletedIds.Clear();
+                if (currentTodoId != null)
+                {
+                    RenderTodoSidebar();
+                    if (todoPages.Any(x => x.id == currentTodoId)) RenderTodoPane();
+                    else
+                    {
+                        currentTodoId = null;
+                        SetTodoModeUi(false);
+                        if (todoPages.Count > 0) OpenTodo(todoPages[0].id, true);
+                        else if (!string.IsNullOrEmpty(currentKey)) OpenNote(currentKey, false, true);
+                        else OpenToday(true);
+                    }
+                }
+                else if (currentStickyId != null) OpenSticky(currentStickyId, true);
                 else if (!string.IsNullOrEmpty(currentKey)) OpenNote(currentKey, false, true);
                 RenderStickyList();
                 RenderDateList();
+                RenderTodoSidebar();
                 ShowToast("备份导入完成");
             }
         }
@@ -2799,6 +3708,16 @@ namespace DailyNote
 
         private void CopyBtn_Click(object sender, RoutedEventArgs e)
         {
+            if (currentTodoId != null)
+            {
+                var pgCopy = todoPages.FirstOrDefault(x => x.id == currentTodoId);
+                if (pgCopy == null || pgCopy.items.Count == 0) { ShowToast("当前待办没有内容可复制"); return; }
+                string all = string.Join(Environment.NewLine, pgCopy.items.Where(x => !x.done).Select(x => x.text ?? "").Where(x => x.Length > 0));
+                if (string.IsNullOrWhiteSpace(all)) { ShowToast("没有未完成的待办可复制"); return; }
+                try { Clipboard.SetText(all); ShowToast("已复制未完成待办（纯文本）"); }
+                catch { ShowToast("复制失败"); }
+                return;
+            }
             string text = RichText.GetText(noteBox.Document).TrimEnd();
             if (string.IsNullOrWhiteSpace(text)) { ShowToast("没有内容可复制"); return; }
             try { Clipboard.SetText(text); ShowToast("已复制全部（纯文本）"); }
@@ -2807,6 +3726,23 @@ namespace DailyNote
 
         private void ClearBtn_Click(object sender, RoutedEventArgs e)
         {
+            if (currentTodoId != null)
+            {
+                var pg = todoPages.FirstOrDefault(x => x.id == currentTodoId);
+                if (pg == null || pg.items.Count == 0) { ShowToast("当前待办没有内容可清空"); return; }
+                var confirmTodo = new ConfirmWindow(cfg, "确定清空待办「" + pg.name + "」里的全部条目吗？")
+                {
+                    Owner = this
+                };
+                if (confirmTodo.ShowDialog() != true) return;
+                pg.items.Clear();
+                TouchTodo(pg, null);
+                FlushTodoSave();
+                RenderTodoSidebar();
+                RenderTodoPane();
+                ShowToast("已清空当前待办");
+                return;
+            }
             var dlg = new ConfirmWindow(cfg, "确定清空今天的内容吗？")
             {
                 Owner = this

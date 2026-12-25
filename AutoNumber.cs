@@ -200,6 +200,7 @@ namespace DailyNote
             out int indentLen, out int value, out int numberEnd, out string gap)
         {
             indentLen = 0; value = 0; numberEnd = 0; gap = "";
+            if (string.IsNullOrEmpty(line)) return false;
             int i = 0;
             while (i < line.Length && (line[i] == ' ' || line[i] == '\t')) i++;
             indentLen = i;
@@ -282,6 +283,7 @@ namespace DailyNote
         private static bool TryMatchLine(string line, List<NumberRule> rules, out LineMatch match)
         {
             match = null;
+            if (string.IsNullOrEmpty(line)) return false;
             // 第一轮：多级规则优先（避免 "1.1" 被 "1." 规则抢先匹配）
             foreach (var rr in rules)
             {

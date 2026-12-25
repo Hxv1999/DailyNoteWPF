@@ -1,4 +1,4 @@
-﻿<Window x:Class="DailyNote.SettingsWindow"
+<Window x:Class="DailyNote.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
@@ -595,7 +595,7 @@
                                         CornerRadius="9" Padding="14,13" Margin="0,12,0,0">
                                     <StackPanel>
                                         <TextBlock Text="数据备份" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
-                                        <TextBlock Text="导出为 .dnbak 备份文件（含全部速记、便签与加密内容）；飞牛端导出的备份可在此导入，反之亦然。导入时速记按修改时间较新覆盖，便签按 id 合并。"
+                                        <TextBlock Text="导出为 .dnbak 备份文件（含全部速记、便签、待办与加密内容）；飞牛端导出的备份可在此导入，反之亦然。导入时速记按修改时间较新覆盖，便签与待办按 id 合并。"
                                                    FontSize="10.5" Foreground="{DynamicResource TextMuted}" Margin="0,4,0,10" TextWrapping="Wrap"/>
                                         <StackPanel Orientation="Horizontal">
                                             <Button x:Name="exportBackupBtn" Content="⬇ 导出备份" Height="30" Padding="12,0"
@@ -742,16 +742,31 @@
                                                    Foreground="{DynamicResource TextMuted}" Margin="0,3,0,0"/>
                                     </StackPanel>
                                 </StackPanel>
-                                <TextBlock Text="每日速记是一款轻量、私有的每日笔记应用：像 Word 一样回车自动编号，支持富文本排版（字体、字号、颜色、加粗下划线）、图片粘贴与网址邮箱超链接；同一天可存多篇，还可建多个命名便签，内容搜索、年月筛选与日历快速定位历史。可结合飞牛同步实现多端同步——Windows 桌面端与飞牛 Web 端共用 .hx 数据格式、双向同步，手机浏览器也能随时记。数据只存在本地，不上传云端；支持深浅主题、纸张配色、透明模式与默认字体，侧栏可折叠。"
+                                <TextBlock Text="每日速记是一款轻量、私有的每日笔记应用：像 Word 一样回车自动编号，支持富文本排版（字体、字号、颜色、加粗下划线）、图片粘贴与网址邮箱超链接；同一天可存多篇，还可建多个命名便签与多个独立待办页面（待办支持完成栏与到点提醒），内容搜索、年月筛选与日历快速定位历史。可结合飞牛同步实现多端同步——Windows 桌面端与飞牛 Web 端共用 .hx 数据格式、双向同步，手机浏览器也能随时记。数据只存在本地，不上传云端；支持深浅主题、纸张配色、透明模式与默认字体，侧栏可折叠。"
                                            FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,14,0,14" TextWrapping="Wrap"/>
 
                                 <!-- 当前版本说明（随版本更新手动维护；下方更新日志来自 GitHub Releases） -->
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                     <StackPanel>
-                                                                                <TextBlock Text="v1.0.10 本次更新" FontSize="12" FontWeight="Bold"
+                                                                                <TextBlock Text="v1.0.11 本次更新" FontSize="12" FontWeight="Bold"
                                                    Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 安全与隐私：飞牛账号数据隔离；每账号自动生成 24 位访问密钥，.hx 以 HXNOTE2 真正加密（文件内仅密文，密钥不符无法解密/覆盖）；双端应用锁 PIN、单篇加密、离开自动重锁；支持 .dnbak 备份导出/导入" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                        <TextBlock Text="· 修复切换到待办后侧栏速记日期、便签仍保持选中的问题；切回速记或便签时待办高亮同步取消" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 新增待办功能：与速记、便签分开，侧栏「待办」可自由创建多个待办页面；条目不带自动编号，保留完成框状态" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 待办勾选完成后，方框变实心并移动到「已完成」栏，取消勾选可恢复；支持编辑、删除与清空当前待办" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 待办提醒：每条待办可设置提醒日期与时间（精确到分钟），到点且未完成时通过托盘气泡、应用内提示与提示音提醒（需保持程序运行）" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 待办数据独立保存于 todos.hx，与飞牛端共享文件夹双向同步；.dnbak 备份导出/导入同步包含待办" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 飞牛端设置 → 关于 新增 Windows 桌面版下载地址，支持一键复制，电脑端可直接获取 Windows 安装包" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 应用图标优化：笔记本放大、铅笔角度更聚拢，构图重心更集中（Windows 程序、托盘与安装包图标同步）" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 应用图标更新：近白底 + 顶部高光（Windows 程序、托盘与安装包图标同步）" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                                                   Margin="0,5,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 安全与隐私：飞牛账号数据隔离；每账号自动生成 24 位访问密钥，.hx 以 HXNOTE2 真正加密（文件内仅密文，密钥不符无法解密/覆盖）；双端应用锁 PIN、单篇加密、离开自动重锁；删除加密笔记/便签需重新验证密码；支持 .dnbak 备份导出/导入" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>
                                         <TextBlock Text="· 跨端同步：共享文件夹扁平命名「用户名_原名.hx」（如 用户名_2026-12-24.hx、用户名_stickies.hx）；写入时间戳改用逻辑时钟，两端时钟不一致也能双向同步；便签按条合并、无变化不重写；飞牛端加载性能优化" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
                                                    Margin="0,5,0,0" TextWrapping="Wrap"/>

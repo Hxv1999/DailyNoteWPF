@@ -40,7 +40,7 @@
                             <Button x:Name="lockAppBtn" Style="{StaticResource CaptionBtn}" Content="锁屏" FontSize="11"
                                     Visibility="Collapsed" ToolTip="立即锁定应用"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="LockAppBtn_Click"/>
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.10"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.11"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -224,6 +224,7 @@
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="*"/>
                                 </Grid.RowDefinitions>
                                 <!-- 速记笔记：独立滚动条，最多占一半 -->
@@ -252,6 +253,27 @@
                                                   HorizontalScrollBarVisibility="Disabled"
                                                   FocusVisualStyle="{x:Null}" IsTabStop="False">
                                         <StackPanel x:Name="stickyList"/>
+                                    </ScrollViewer>
+                                </StackPanel>
+                                <!-- 待办：与速记、便签分开的独立页面列表 -->
+                                <StackPanel Grid.Row="2" x:Name="todoSection">
+                                    <Border Height="1" Background="{DynamicResource Divider}" Margin="10,4,10,6"/>
+                                    <Grid Margin="10,0,10,4">
+                                        <TextBlock Text="待办" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button x:Name="todoToggleBtn" Content="▾" Style="{StaticResource NavToolBtn}"
+                                                    FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开待办"
+                                                    Click="TodoToggleBtn_Click"/>
+                                            <Button x:Name="newTodoBtn" Content="＋" Style="{StaticResource NavToolBtn}"
+                                                    FontSize="13" Padding="5,0" Width="22" ToolTip="新建待办页面"
+                                                    Click="NewTodoBtn_Click"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <ScrollViewer x:Name="todoScroll" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  FocusVisualStyle="{x:Null}" IsTabStop="False">
+                                        <StackPanel x:Name="todoList"/>
                                     </ScrollViewer>
                                 </StackPanel>
                             </Grid>
@@ -283,10 +305,19 @@
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                              FocusVisualStyle="{x:Null}"
                              PreviewKeyDown="NoteBox_PreviewKeyDown"
+                             PreviewMouseDoubleClick="NoteBox_PreviewMouseDoubleClick"
                              KeyUp="NoteBox_KeyUp"
                              TextChanged="NoteBox_TextChanged"
                              SelectionChanged="NoteBox_SelectionChanged"
                              ContextMenuOpening="NoteBox_ContextMenuOpening">
+                    <RichTextBox.Resources>
+                        <!-- 与飞牛端 #editor 一致：line-height 1.9（15px×1.9=28.5px）+ 段后 2px -->
+                        <Style TargetType="Paragraph">
+                            <Setter Property="LineHeight" Value="28.5"/>
+                            <Setter Property="LineStackingStrategy" Value="BlockLineHeight"/>
+                            <Setter Property="Margin" Value="0,0,0,2"/>
+                        </Style>
+                    </RichTextBox.Resources>
                     <RichTextBox.ContextMenu>
                         <ContextMenu x:Name="noteMenu" Style="{StaticResource NoteContextMenu}">
                             <MenuItem Header="撤销" InputGestureText="Ctrl+Z" Click="MenuUndo_Click"/>
@@ -295,7 +326,8 @@
                             <MenuItem Header="加粗" InputGestureText="Ctrl+B" Click="MenuBold_Click"/>
                             <MenuItem Header="剪切" InputGestureText="Ctrl+X" Command="ApplicationCommands.Cut"/>
                             <MenuItem Header="复制" Command="ApplicationCommands.Copy"/>
-                            <MenuItem Header="粘贴" Command="ApplicationCommands.Paste"/>
+                            <MenuItem Header="粘贴" Command="ApplicationCommands.Paste"
+                                      CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
                             <MenuItem Header="全选" Command="ApplicationCommands.SelectAll"/>
                             <Separator Style="{StaticResource NoteMenuSeparator}"/>
                             <MenuItem x:Name="menuContinue" Header="继续编号" Click="MenuContinue_Click"
@@ -307,6 +339,105 @@
                         </ContextMenu>
                     </RichTextBox.ContextMenu>
                 </RichTextBox>
+
+                    <!-- 待办页面（独立于速记/便签，打开待办时显示并隐藏编辑区与格式栏） -->
+                    <Grid x:Name="todoPane" Grid.Column="2" Visibility="Collapsed" Background="Transparent"
+                          MaxWidth="780" HorizontalAlignment="Stretch" FocusVisualStyle="{x:Null}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- 标题行 -->
+                        <Grid Grid.Row="0" Margin="20,16,20,10">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Background="{DynamicResource AccentSoftBg}" CornerRadius="7" Padding="8,3"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="待办" FontSize="10.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentText}"/>
+                                </Border>
+                                <TextBlock x:Name="todoTitle" Text="待办" FontSize="18" FontWeight="Bold"
+                                           Foreground="{DynamicResource TextPrimary}" Margin="10,0,0,0"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Button x:Name="todoRenameBtn" Style="{StaticResource ToolBtn}" Content="重命名"
+                                        FontSize="11.5" Height="28" Padding="9,2" Click="TodoRenameBtn_Click"/>
+                                <Button x:Name="todoDeleteBtn" Style="{StaticResource ToolBtn}" Content="删除"
+                                        FontSize="11.5" Height="28" Padding="9,2" Foreground="{DynamicResource Danger}"
+                                        Click="TodoDeleteBtn_Click"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- 添加行 -->
+                        <Grid Grid.Row="1" Margin="20,0,20,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <Border CornerRadius="10" Background="{DynamicResource CardBg}"
+                                    BorderBrush="{DynamicResource SoftBorder}" BorderThickness="1" Padding="12,0">
+                                <Grid>
+                                    <TextBlock x:Name="todoInputHint" Text="添加一条待办，按回车保存…" FontSize="13.5"
+                                               Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"
+                                               IsHitTestVisible="False"/>
+                                    <TextBox x:Name="todoInput" Height="38" FontSize="13.5" BorderThickness="0"
+                                             Background="Transparent" Foreground="{DynamicResource TextPrimary}"
+                                             CaretBrush="{DynamicResource TextPrimary}" Padding="0,9"
+                                             VerticalContentAlignment="Center" FocusVisualStyle="{x:Null}"
+                                             TextChanged="TodoInput_TextChanged" KeyDown="TodoInput_KeyDown"/>
+                                </Grid>
+                            </Border>
+                            <Button Grid.Column="1" x:Name="todoAddBtn" Style="{StaticResource TodoPrimaryBtn}" Content="添加"
+                                    Margin="8,0,0,0" Click="TodoAddBtn_Click"/>
+                        </Grid>
+
+                        <!-- 列表 -->
+                        <ScrollViewer Grid.Row="2" x:Name="todoScrollView" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled" Padding="20,0,20,18"
+                                      FocusVisualStyle="{x:Null}">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="2,2,0,8">
+                                    <Border Width="3" Height="12" CornerRadius="1.5" Background="{DynamicResource Accent}"
+                                            VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                    <TextBlock Text="未完成" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource AccentSoftBg}" CornerRadius="9" Padding="6,1"
+                                            Margin="7,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="todoActiveCount" Text="0" FontSize="10.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource AccentText}" MinWidth="8"
+                                                   TextAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel x:Name="todoActiveList"/>
+                                <TextBlock x:Name="todoEmptyHint" Text="还没有待办，写一条吧" FontSize="12.5"
+                                           Foreground="{DynamicResource TextMuted}" Margin="0,20,0,16"
+                                           HorizontalAlignment="Center" TextAlignment="Center"
+                                           Visibility="Collapsed"/>
+
+                                <Border Height="1" Background="{DynamicResource Divider}" Margin="2,18,2,14"/>
+
+                                <StackPanel Orientation="Horizontal" Margin="2,0,0,8">
+                                    <Border Width="3" Height="12" CornerRadius="1.5" Background="{DynamicResource TextFaint}"
+                                            VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                    <TextBlock Text="已完成" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource BadgeBg}" CornerRadius="9" Padding="6,1"
+                                            Margin="7,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="todoDoneCount" Text="0" FontSize="10.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource BadgeText}" MinWidth="8"
+                                                   TextAlignment="Center"/>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel x:Name="todoDoneList"/>
+                                <TextBlock x:Name="todoDoneEmptyHint" Text="勾选完成的待办会移到这里" FontSize="11.5"
+                                           Foreground="{DynamicResource TextMuted}" Margin="0,8,0,6"
+                                           HorizontalAlignment="Center" TextAlignment="Center"
+                                           Visibility="Collapsed"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Grid>
                 </Grid>
             </Grid>
         </Border>

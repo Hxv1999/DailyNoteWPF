@@ -354,7 +354,7 @@ namespace DailyNote
             {
                 cur.sync_creator = r.creator;
                 string msg = "✔ 密钥验证通过：已识别同步账号（创建人）" + r.creator + "，当前文件夹有 " + r.matched + " 个密钥一致的文件。点「确定」保存后生效。";
-                if (r.legacy > 0) msg += "另有 " + r.legacy + " 个旧版无密钥指纹文件（用飞牛端 1.0.10 打开一次会自动补写）。";
+                if (r.legacy > 0) msg += "另有 " + r.legacy + " 个旧版无密钥指纹文件（用飞牛端 1.0.11 打开一次会自动补写）。";
                 if (r.mismatched > 0) msg += "另有 " + r.mismatched + " 个其他密钥的文件将被忽略。";
                 verifyText.Text = msg;
             }
@@ -365,7 +365,7 @@ namespace DailyNote
             }
             else if (r.legacy > 0)
             {
-                verifyText.Text = "文件夹中只有 " + r.legacy + " 个旧版无密钥指纹的文件：请先用飞牛端 1.0.10 打开一次每日速记（会自动补写密钥指纹并同步到共享文件夹），再点「验证密钥」。";
+                verifyText.Text = "文件夹中只有 " + r.legacy + " 个旧版无密钥指纹的文件：请先用飞牛端 1.0.11 打开一次每日速记（会自动补写密钥指纹并同步到共享文件夹），再点「验证密钥」。";
             }
             else if (!string.IsNullOrEmpty(r.error))
             {
@@ -804,7 +804,8 @@ namespace DailyNote
                 }
                 DataImported = true;
                 string msg = "导入完成：速记新增 " + res.added + " 篇、更新 " + res.updated + " 篇、跳过 " + res.skipped +
-                             " 篇；便签新增 " + res.stickyAdded + " 个、更新 " + res.stickyUpdated + " 个。";
+                             " 篇；便签新增 " + res.stickyAdded + " 个、更新 " + res.stickyUpdated + " 个；待办新增 " +
+                             res.todoAdded + " 页、更新 " + res.todoUpdated + " 页。";
                 backupStatusText.Text = msg;
                 new ConfirmWindow(cur, msg, okOnly: true) { Owner = this }.ShowDialog();
             }

@@ -379,6 +379,9 @@ namespace DailyNote
                     }
                     else if (inl is Run run)
                     {
+                        // 空 Run 带字体样式时会输出 <span style="..."></span>，
+                        // 使空段落不再是 :empty，飞牛端因此塌陷掉空行；直接跳过空 Run。
+                        if (string.IsNullOrEmpty(run.Text)) continue;
                         string style = RunStyle(run);
                         string txt = WebUtility.HtmlEncode(run.Text);
                         if (!string.IsNullOrEmpty(style))

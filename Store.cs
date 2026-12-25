@@ -1275,6 +1275,7 @@ namespace DailyNote
             public string updated { get; set; } = "";
             public bool locked { get; set; } = false;
             public string cipher { get; set; } = "";
+            public bool pinned { get; set; } = false;   // 置顶便签排在列表最前
         }
 
         private static string StickiesPath(Settings s)
@@ -1309,6 +1310,9 @@ namespace DailyNote
                         st.locked = lk.GetBoolean();
                     if (el.TryGetProperty("cipher", out var cp) && cp.ValueKind == JsonValueKind.String)
                         st.cipher = cp.GetString() ?? "";
+                    if (el.TryGetProperty("pinned", out var pn) &&
+                        (pn.ValueKind == JsonValueKind.True || pn.ValueKind == JsonValueKind.False))
+                        st.pinned = pn.GetBoolean();
                     if (st.locked && string.IsNullOrEmpty(st.cipher)) st.locked = false;
                     result.Add(st);
                 }
@@ -1375,6 +1379,170 @@ namespace DailyNote
             try
             {
                 using var doc = HxDecodeDoc(StickiesPath(s), s);
+                if (doc == null || !DocOwnedByMe(doc)) return "";
+                if (doc.RootElement.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String)
+                    return u.GetString() ?? "";
+            }
+            catch { }
+            return "";
+        }
+
+        // ===== 待办：多个待办页面，独立于速记/便签，两端共用 todos.hx 整体同步 =====
+        public class TodoItem
+        {
+            public string id { get; set; } = "";
+            public string text { get; set; } = "";
+            public bool done { get; set; } = false;
+            public string doneAt { get; set; } = "";
+            public string remindAt { get; set; } = "";   // 本地时间 yyyy-MM-ddTHH:mm
+            public bool reminded { get; set; } = false;
+            public string created { get; set; } = "";
+            public string updated { get; set; } = "";
+        }
+
+        public class TodoPage
+        {
+            public string id { get; set; } = "";
+            public string name { get; set; } = "未命名待办";
+            public List<TodoItem> items { get; set; } = new List<TodoItem>();
+            public string updated { get; set; } = "";
+        }
+
+        private static string TodosPath(Settings s)
+        {
+            return Path.Combine(GetDataFolder(s), CreatorPrefix(CreatorFor(s)) + "todos.hx");
+        }
+
+        private static string TodoStr(JsonElement el, string name)
+        {
+            return el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "") : "";
+        }
+
+        private static bool TodoBool(JsonElement el, string name)
+        {
+            return el.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) && v.GetBoolean();
+        }
+
+        /// <summary>读取所有待办页面；文件不存在返回空列表。</summary>
+        public static List<TodoPage> LoadTodos(Settings s)
+        {
+            var result = new List<TodoPage>();
+            try
+            {
+                using var doc = HxDecodeDoc(TodosPath(s), s);
+                if (doc == null || doc.RootElement.ValueKind != JsonValueKind.Object) return result;
+                if (!OwnedByCreator(TodoStr(doc.RootElement, "creator"), CreatorFor(s))) return result;
+                if (!DocKeyMatches(doc.RootElement)) return result;
+                if (!doc.RootElement.TryGetProperty("todos", out var arr) || arr.ValueKind != JsonValueKind.Array)
+                    return result;
+                foreach (var pe in arr.EnumerateArray())
+                {
+                    if (pe.ValueKind != JsonValueKind.Object) continue;
+                    var page = new TodoPage
+                    {
+                        id = TodoStr(pe, "id"),
+                        name = TodoStr(pe, "name"),
+                        updated = TodoStr(pe, "updated")
+                    };
+                    if (string.IsNullOrEmpty(page.id)) continue;
+                    if (string.IsNullOrEmpty(page.name)) page.name = "未命名待办";
+                    if (pe.TryGetProperty("items", out var itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var ie in itemsEl.EnumerateArray())
+                        {
+                            if (ie.ValueKind != JsonValueKind.Object) continue;
+                            var it = new TodoItem
+                            {
+                                id = TodoStr(ie, "id"),
+                                text = TodoStr(ie, "text"),
+                                done = TodoBool(ie, "done"),
+                                doneAt = TodoStr(ie, "doneAt"),
+                                remindAt = TodoStr(ie, "remindAt"),
+                                reminded = TodoBool(ie, "reminded"),
+                                created = TodoStr(ie, "created"),
+                                updated = TodoStr(ie, "updated")
+                            };
+                            if (string.IsNullOrEmpty(it.id))
+                                it.id = "ti_" + DnCrypto.Sha256Hex((it.text ?? "") + (it.created ?? "")).Substring(0, 16);
+                            if (string.IsNullOrWhiteSpace(it.text) && string.IsNullOrEmpty(it.remindAt) && !it.done) continue;
+                            page.items.Add(it);
+                        }
+                    }
+                    result.Add(page);
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        /// <summary>整体保存待办页面列表（含顶层 updated 用于跨端同步）。</summary>
+        public static string SaveTodos(Settings s, List<TodoPage> pages)
+        {
+            string updated = "";
+            try
+            {
+                pages = pages ?? new List<TodoPage>();
+                // 与磁盘现有页面按 id 合并：磁盘上更新的同一页保留磁盘那份，避免整表覆盖把对端新改动冲掉。
+                try
+                {
+                    var disk = LoadTodos(s);
+                    if (disk != null && disk.Count > 0)
+                    {
+                        var diskById = new Dictionary<string, TodoPage>();
+                        foreach (var d in disk) if (!string.IsNullOrEmpty(d.id)) diskById[d.id] = d;
+                        for (int i = 0; i < pages.Count; i++)
+                        {
+                            TodoPage d;
+                            if (string.IsNullOrEmpty(pages[i].id) || !diskById.TryGetValue(pages[i].id, out d)) continue;
+                            if (!string.IsNullOrEmpty(d.updated) &&
+                                string.CompareOrdinal(d.updated, pages[i].updated ?? "") > 0)
+                            {
+                                pages[i] = d;
+                            }
+                        }
+                    }
+                }
+                catch { }
+                var updatedCands = new List<string>();
+                foreach (var pg in pages)
+                {
+                    if (pg == null) continue;
+                    if (string.IsNullOrEmpty(pg.id)) pg.id = "td_" + Guid.NewGuid().ToString("N").Substring(0, 14);
+                    if (string.IsNullOrEmpty(pg.name)) pg.name = "未命名待办";
+                    pg.items ??= new List<TodoItem>();
+                    if (!string.IsNullOrEmpty(pg.updated)) updatedCands.Add(pg.updated);
+                    foreach (var it in pg.items)
+                    {
+                        if (it == null) continue;
+                        if (string.IsNullOrEmpty(it.id)) it.id = "ti_" + Guid.NewGuid().ToString("N").Substring(0, 14);
+                        if (!string.IsNullOrEmpty(it.updated)) updatedCands.Add(it.updated);
+                    }
+                }
+                pages.RemoveAll(x => x == null);
+                updated = NextUpdated(PeekHxUpdated(TodosPath(s)), updatedCands.ToArray());
+                var root = new Dictionary<string, object>
+                {
+                    { "todos", pages },
+                    { "updated", updated }
+                };
+                string creator = CreatorFor(s);
+                if (!string.IsNullOrEmpty(creator)) root["creator"] = creator;
+                string kv = KeyVerifierFor(s);
+                if (kv.Length > 0) root["key"] = kv;
+                string dir = GetDataFolder(s);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(TodosPath(s), HxEncodeJson(JsonSerializer.Serialize(root), s), new UTF8Encoding(false));
+            }
+            catch { }
+            return updated;
+        }
+
+        /// <summary>读取待办顶层 updated 时间戳（跨端检测是否变化）。</summary>
+        public static string TodosUpdated(Settings s)
+        {
+            try
+            {
+                using var doc = HxDecodeDoc(TodosPath(s), s);
                 if (doc == null || !DocOwnedByMe(doc)) return "";
                 if (doc.RootElement.TryGetProperty("updated", out var u) && u.ValueKind == JsonValueKind.String)
                     return u.GetString() ?? "";
@@ -1485,13 +1653,32 @@ namespace DailyNote
                 }
                 stList.Add(d);
             }
+            var tdList = new List<Dictionary<string, object>>();
+            foreach (var pg in LoadTodos(s))
+            {
+                var items = new List<Dictionary<string, object>>();
+                foreach (var it in pg.items ?? new List<TodoItem>())
+                {
+                    items.Add(new Dictionary<string, object>
+                    {
+                        { "id", it.id }, { "text", it.text }, { "done", it.done },
+                        { "doneAt", it.doneAt ?? "" }, { "remindAt", it.remindAt ?? "" },
+                        { "reminded", it.reminded }, { "created", it.created ?? "" }, { "updated", it.updated ?? "" }
+                    });
+                }
+                tdList.Add(new Dictionary<string, object>
+                {
+                    { "id", pg.id }, { "name", pg.name }, { "updated", pg.updated ?? "" }, { "items", items }
+                });
+            }
             var root = new Dictionary<string, object>
             {
                 { "format", "dailynote-backup" },
                 { "version", 1 },
                 { "exportedAt", DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") },
                 { "notes", notes },
-                { "stickies", stList }
+                { "stickies", stList },
+                { "todos", tdList }
             };
             return JsonSerializer.Serialize(root, new JsonSerializerOptions { WriteIndented = false });
         }
@@ -1503,6 +1690,8 @@ namespace DailyNote
             public int skipped;
             public int stickyAdded;
             public int stickyUpdated;
+            public int todoAdded;
+            public int todoUpdated;
             public string error = "";
         }
 
@@ -1611,10 +1800,13 @@ namespace DailyNote
                         string cipher = it.TryGetProperty("cipher", out var cp) && cp.ValueKind == JsonValueKind.String
                             ? (cp.GetString() ?? "") : "";
                         bool incomingLocked = locked && !string.IsNullOrEmpty(cipher);
+                        bool pinned = it.TryGetProperty("pinned", out var pn) &&
+                            (pn.ValueKind == JsonValueKind.True || pn.ValueKind == JsonValueKind.False) && pn.GetBoolean();
                         var st = new Sticky
                         {
                             id = id,
                             name = string.IsNullOrEmpty(name) ? "未命名便签" : name,
+                            pinned = pinned,
                             updated = string.IsNullOrEmpty(updated)
                                 ? DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss") : updated
                         };
@@ -1645,6 +1837,59 @@ namespace DailyNote
                         }
                     }
                     if (changed) SaveStickies(s, cur);
+                }
+                if (root.TryGetProperty("todos", out var tds) && tds.ValueKind == JsonValueKind.Array)
+                {
+                    var cur = LoadTodos(s);
+                    bool changed = false;
+                    foreach (var pe in tds.EnumerateArray())
+                    {
+                        if (pe.ValueKind != JsonValueKind.Object) continue;
+                        string pid = TodoStr(pe, "id");
+                        string name = TodoStr(pe, "name");
+                        string pupd = TodoStr(pe, "updated");
+                        if (string.IsNullOrEmpty(pid))
+                            pid = "td_" + DnCrypto.Sha256Hex(name + pupd).Substring(0, 16);
+                        if (string.IsNullOrEmpty(name)) name = "未命名待办";
+                        if (string.IsNullOrEmpty(pupd)) pupd = DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss");
+                        var page = new TodoPage { id = pid, name = name, updated = pupd };
+                        if (pe.TryGetProperty("items", out var itemsEl) && itemsEl.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var ie in itemsEl.EnumerateArray())
+                            {
+                                if (ie.ValueKind != JsonValueKind.Object) continue;
+                                var it = new TodoItem
+                                {
+                                    id = TodoStr(ie, "id"),
+                                    text = TodoStr(ie, "text"),
+                                    done = TodoBool(ie, "done"),
+                                    doneAt = TodoStr(ie, "doneAt"),
+                                    remindAt = TodoStr(ie, "remindAt"),
+                                    reminded = TodoBool(ie, "reminded"),
+                                    created = TodoStr(ie, "created"),
+                                    updated = TodoStr(ie, "updated")
+                                };
+                                if (string.IsNullOrEmpty(it.id))
+                                    it.id = "ti_" + DnCrypto.Sha256Hex(it.text + it.created).Substring(0, 16);
+                                page.items.Add(it);
+                            }
+                        }
+                        int idx = cur.FindIndex(x => x.id == pid);
+                        if (idx < 0)
+                        {
+                            cur.Add(page);
+                            res.todoAdded++;
+                            changed = true;
+                        }
+                        else if (string.IsNullOrEmpty(cur[idx].updated) ||
+                                 string.CompareOrdinal(page.updated, cur[idx].updated) >= 0)
+                        {
+                            cur[idx] = page;
+                            res.todoUpdated++;
+                            changed = true;
+                        }
+                    }
+                    if (changed) SaveTodos(s, cur);
                 }
             }
             return res;

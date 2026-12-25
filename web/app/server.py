@@ -326,7 +326,7 @@ def data_dir():
 
 
 def _hx_name_ok(name):
-    return name == "stickies.hx" or bool(NOTE_FILE_RE.match(name or ""))
+    return name in ("stickies.hx", "todos.hx") or bool(NOTE_FILE_RE.match(name or ""))
 
 
 # ===== 访问密钥：每个飞牛账号独立生成 24 位强密钥（账号专属目录 sync_key.txt，明文只保存在飞牛端）=====
@@ -486,46 +486,33 @@ def _next_note_updated(date):
 
 
 def _merge_stickies_obj(a, b, me):
-    """把两份便签文档按 id 合并（同一条取 updated 较新者，缺失的保留），返回新对象。"""
-    items_a = (a or {}).get("stickies", []) if isinstance(a, dict) else []
-    items_b = (b or {}).get("stickies", []) if isinstance(b, dict) else []
-    if not isinstance(items_a, list):
-        items_a = []
-    if not isinstance(items_b, list):
-        items_b = []
-    order = []
-    seen = {}
-    for it in items_a + items_b:
-        if not isinstance(it, dict):
-            continue
-        sid = str(it.get("id", "") or "")
-        if not sid:
-            sid = "anon_" + hashlib.sha256(json.dumps(it, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
-        if sid not in seen:
-            seen[sid] = it
-            order.append(sid)
-            continue
-        cur = seen[sid]
-        cu = str(cur.get("updated", "") or "")
-        iu = str(it.get("updated", "") or "")
-        cur_has = bool(cur.get("locked") or cur.get("html") or cur.get("text") or cur.get("cipher"))
-        it_has = bool(it.get("locked") or it.get("html") or it.get("text") or it.get("cipher"))
-        if iu > cu or (iu == cu and it_has and not cur_has):
-            seen[sid] = it
-    merged = []
-    for sid in order:
-        it = seen[sid]
-        e = dict(it)
-        e["id"] = str(it.get("id", "") or sid)
-        merged.append(e)
-    base = dict(a or b or {})
-    base["stickies"] = merged
-    ua = str((a or {}).get("updated", "") or "")
-    ub = str((b or {}).get("updated", "") or "")
-    base["updated"] = ua if ua >= ub else ub
-    base["creator"] = me
-    base["key"] = my_key_verifier()
-    return base
+    """便签整表同步：按顶层 updated（逻辑时钟）取较新的一份，不再按 id union 合并。
+    Windows 删除便签后会整表写盘并递增顶层 updated；若按 id 合并，飞牛私有目录里的旧副本
+    会把已删除的便签重新加回来，造成「删除后又还原」。"""
+    a_ok = isinstance(a, dict)
+    b_ok = isinstance(b, dict)
+    if a_ok and b_ok:
+        ua = str(a.get("updated", "") or "")
+        ub = str(b.get("updated", "") or "")
+        pick = a if ua >= ub else b
+    elif a_ok:
+        pick = a
+    elif b_ok:
+        pick = b
+    else:
+        return {}
+    out = dict(pick)
+    out["creator"] = me
+    out["key"] = my_key_verifier()
+    return out
+
+
+def _merge_todos_obj(a, b, me):
+    """待办整表同步：与便签一致，按顶层 updated 取较新整份并盖创建人/密钥章。"""
+    out = _merge_stickies_obj(a, b, me)
+    if isinstance(out, dict) and "todos" not in out:
+        out["todos"] = []
+    return out
 
 
 def _import_one(src_path, name, dst_dir, me):
@@ -549,6 +536,12 @@ def _import_one(src_path, name, dst_dir, me):
     dst_legacy = os.path.isfile(dst_path) and not _file_is_v2(dst_path)
     if name == "stickies.hx":
         new_obj = _merge_stickies_obj(dst, src, me)
+        if new_obj != dst or dst_legacy:
+            _write_hx_atomic(dst_path, new_obj)
+            return True
+        return False
+    if name == "todos.hx":
+        new_obj = _merge_todos_obj(dst, src, me)
         if new_obj != dst or dst_legacy:
             _write_hx_atomic(dst_path, new_obj)
             return True
@@ -582,6 +575,13 @@ def _sync_pair(priv_path, target_path, name, me):
     legacy_b = b is not None and not _file_is_v2(target_path)
     if name == "stickies.hx":
         new_obj = _merge_stickies_obj(a, b, me)
+        if new_obj != a or legacy_a:
+            _write_hx_atomic(priv_path, new_obj)
+        if new_obj != b or legacy_b:
+            _write_hx_atomic(target_path, new_obj)
+        return
+    if name == "todos.hx":
+        new_obj = _merge_todos_obj(a, b, me)
         if new_obj != a or legacy_a:
             _write_hx_atomic(priv_path, new_obj)
         if new_obj != b or legacy_b:
@@ -979,12 +979,36 @@ def read_stickies():
             "html": str(it.get("html", "") or ""),
             "text": str(it.get("text", "") or ""),
             "updated": str(it.get("updated", "") or ""),
+            "pinned": bool(it.get("pinned", False)),
         }
         if it.get("locked"):
             entry["locked"] = True
             entry["cipher"] = str(it.get("cipher", "") or "")
         clean.append(entry)
     return {"stickies": clean, "updated": str(d.get("updated", "") or "")}
+
+
+def verify_item_password(password, cipher):
+    """验证 DNENC1 单篇加密密码（与 Windows DnCrypto / Web DNCrypto 互通），只校验 MAC。"""
+    if not isinstance(password, str) or not isinstance(cipher, str) or not cipher:
+        return False
+    try:
+        parts = cipher.split("$")
+        if len(parts) != 6 or parts[0] != "DNENC1":
+            return False
+        iterations = int(parts[1])
+        if iterations < 1 or iterations > 2000000:
+            return False
+        salt = base64.b64decode(parts[2])
+        iv = base64.b64decode(parts[3])
+        ct = base64.b64decode(parts[4])
+        mac = base64.b64decode(parts[5])
+        key = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations, dklen=32)
+        mac_key = hmac.new(key, b"dn-mac", hashlib.sha256).digest()
+        expect = hmac.new(mac_key, iv + ct, hashlib.sha256).digest()
+        return hmac.compare_digest(expect, mac)
+    except Exception:
+        return False
 
 
 def _sticky_same(a, b):
@@ -994,7 +1018,7 @@ def _sticky_same(a, b):
     for k in ("name", "html", "text", "cipher"):
         if str(a.get(k, "") or "") != str(b.get(k, "") or ""):
             return False
-    return bool(a.get("locked")) == bool(b.get("locked"))
+    return bool(a.get("locked")) == bool(b.get("locked")) and bool(a.get("pinned")) == bool(b.get("pinned"))
 
 
 def write_stickies(obj):
@@ -1012,6 +1036,7 @@ def write_stickies(obj):
             "html": str(it.get("html", "") or ""),
             "text": str(it.get("text", "") or ""),
             "updated": str(it.get("updated", "") or ""),
+            "pinned": bool(it.get("pinned", False)),
         }
         if it.get("locked"):
             entry["locked"] = True
@@ -1055,6 +1080,134 @@ def write_stickies(obj):
         f.write(hx_encode(data))
     os.replace(tmp, stickies_path())
     _hx_invalidate(stickies_path())
+    return data["updated"]
+
+
+# ===== 待办（多个待办页面，与速记/便签分开）：单独一个 todos.hx，两端整体同步 =====
+def todos_path():
+    return os.path.join(data_dir(), "todos.hx")
+
+
+def _clean_todo_item(it, stamp=""):
+    if not isinstance(it, dict):
+        return None
+    iid = str(it.get("id", "") or "")
+    text = str(it.get("text", "") or "")
+    if not iid:
+        iid = "ti_" + hashlib.sha256((text + str(it.get("created", ""))).encode("utf-8")).hexdigest()[:16]
+    return {
+        "id": iid,
+        "text": text,
+        "done": bool(it.get("done", False)),
+        "doneAt": str(it.get("doneAt", "") or ""),
+        "remindAt": str(it.get("remindAt", "") or ""),
+        "reminded": bool(it.get("reminded", False)),
+        "created": str(it.get("created", "") or ""),
+        "updated": str(it.get("updated", "") or stamp or ""),
+    }
+
+
+def _clean_todo_page(it, stamp=""):
+    if not isinstance(it, dict):
+        return None
+    pid = str(it.get("id", "") or "")
+    name = str(it.get("name", "") or "未命名待办")
+    updated = str(it.get("updated", "") or stamp or "")
+    if not pid:
+        pid = "td_" + hashlib.sha256((name + updated).encode("utf-8")).hexdigest()[:16]
+    raw_items = it.get("items", [])
+    clean_items = []
+    if isinstance(raw_items, list):
+        for x in raw_items:
+            c = _clean_todo_item(x)
+            if c is not None and (c["text"].strip() or c["remindAt"] or c["done"]):
+                clean_items.append(c)
+    return {"id": pid, "name": name, "items": clean_items, "updated": updated}
+
+
+def read_todos():
+    d = hx_decode(todos_path())
+    if not isinstance(d, dict) or not _owned_ok(d, current_creator()):
+        return {"todos": [], "updated": ""}
+    pages = d.get("todos", [])
+    if not isinstance(pages, list):
+        pages = []
+    clean = []
+    for it in pages:
+        c = _clean_todo_page(it)
+        if c is not None:
+            clean.append(c)
+    return {"todos": clean, "updated": str(d.get("updated", "") or "")}
+
+
+def _todo_item_same(a, b):
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    for k in ("text", "doneAt", "remindAt"):
+        if str(a.get(k, "") or "") != str(b.get(k, "") or ""):
+            return False
+    return bool(a.get("done")) == bool(b.get("done")) and bool(a.get("reminded")) == bool(b.get("reminded"))
+
+
+def _todo_page_same(a, b):
+    if not isinstance(a, dict) or not isinstance(b, dict):
+        return False
+    if str(a.get("name", "") or "") != str(b.get("name", "") or ""):
+        return False
+    ai = a.get("items", []) or []
+    bi = b.get("items", []) or []
+    if len(ai) != len(bi):
+        return False
+    for x, y in zip(ai, bi):
+        if x.get("id") != y.get("id") or not _todo_item_same(x, y):
+            return False
+    return True
+
+
+def write_todos(obj):
+    pages = obj.get("todos", []) if isinstance(obj, dict) else []
+    if not isinstance(pages, list):
+        pages = []
+    incoming_top = str(obj.get("updated", "") or "") if isinstance(obj, dict) else ""
+    clean = []
+    for it in pages:
+        c = _clean_todo_page(it)
+        if c is not None:
+            clean.append(c)
+    old_doc = read_todos()
+    old_pages = old_doc.get("todos", []) if isinstance(old_doc, dict) else []
+    old_map = {}
+    for e in old_pages:
+        if isinstance(e, dict) and e.get("id"):
+            old_map[e["id"]] = e
+    old_upd = str(old_doc.get("updated", "") or "") if isinstance(old_doc, dict) else ""
+    cands = [old_upd, _shared_updated("todos.hx"), incoming_top]
+    for e in old_map.values():
+        cands.append(str(e.get("updated", "") or ""))
+    for e in clean:
+        cands.append(str(e.get("updated", "") or ""))
+    pending = []
+    for e in clean:
+        old = old_map.get(e.get("id", ""))
+        if old is not None and _todo_page_same(old, e):
+            e["updated"] = str(old.get("updated", "") or e.get("updated", "") or "")
+        else:
+            pending.append(e)
+    deleted = any(oid not in set(e.get("id", "") for e in clean) for oid in old_map)
+    if pending or deleted:
+        stamp = _bump_updated(*cands)
+        for e in pending:
+            e["updated"] = stamp
+            for item in e.get("items", []):
+                item["updated"] = stamp
+        data = {"todos": clean, "updated": stamp, "creator": current_creator()}
+    else:
+        return old_upd or incoming_top
+    tmp = todos_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(hx_encode(data))
+    os.replace(tmp, todos_path())
+    _hx_invalidate(todos_path())
     return data["updated"]
 
 
@@ -1571,7 +1724,7 @@ class Handler(BaseHTTPRequestHandler):
             sync_share_safe()
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.10"})
+            return self._send(200, {"ok": True, "version": "1.0.11"})
 
         if path == "/api/access-key":
             me = current_creator()
@@ -1643,12 +1796,14 @@ class Handler(BaseHTTPRequestHandler):
                     item["cipher"] = d.get("cipher", "")
                 notes.append(item)
             st = read_stickies()
+            td = read_todos()
             return self._send(200, {
                 "format": "dailynote-backup",
                 "version": 1,
                 "exportedAt": datetime.now().isoformat(timespec="seconds"),
                 "notes": notes,
                 "stickies": st.get("stickies", []),
+                "todos": td.get("todos", []),
             })
 
         if path == "/api/dates":
@@ -1673,6 +1828,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/stickies":
             return self._send(200, read_stickies())
+
+        if path == "/api/todos":
+            return self._send(200, read_todos())
 
         if path == "/api/note":
             date = parse_qs(parsed.query).get("date", [""])[0]
@@ -1762,6 +1920,10 @@ class Handler(BaseHTTPRequestHandler):
             key = body.get("key", "")
             if not NOTE_KEY_RE.match(key):
                 return self._send(400, {"error": "invalid key"})
+            nd = read_note(key)
+            if nd.get("locked") and nd.get("cipher"):
+                if not verify_item_password(body.get("password", ""), nd.get("cipher", "")):
+                    return self._send(403, {"error": "password_required"})
             with _lock:
                 delete_note(key)
             delete_shared_note(key)
@@ -1781,8 +1943,27 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "key": new_key})
 
         if path == "/api/stickies":
+            # 删除单独加密的便签必须提供正确密码（服务端校验，防止绕过前端）
+            passwords = body.get("passwords") if isinstance(body, dict) else None
+            if not isinstance(passwords, dict):
+                passwords = {}
+            incoming = body.get("stickies", []) if isinstance(body, dict) else []
+            keep_ids = set(str(x.get("id", "")) for x in incoming if isinstance(x, dict))
+            old_doc = read_stickies()
+            for e in (old_doc.get("stickies", []) if isinstance(old_doc, dict) else []):
+                if isinstance(e, dict) and e.get("id") not in keep_ids and e.get("locked") and e.get("cipher"):
+                    if not verify_item_password(passwords.get(e.get("id", ""), ""), e.get("cipher", "")):
+                        return self._send(403, {"error": "password_required"})
             with _lock:
                 updated = write_stickies(body)
+            sync_share_safe(force=True)
+            return self._send(200, {"ok": True, "updated": updated})
+
+        if path == "/api/todos":
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "invalid todos"})
+            with _lock:
+                updated = write_todos(body)
             sync_share_safe(force=True)
             return self._send(200, {"ok": True, "updated": updated})
 
@@ -1896,6 +2077,29 @@ class Handler(BaseHTTPRequestHandler):
                             changed = True
                 if changed:
                     write_stickies({"stickies": slist, "updated": datetime.now().isoformat(timespec="seconds")})
+                # 待办：按页面 id 合并，较新的页面覆盖
+                cur_t = read_todos()
+                tlist = list(cur_t.get("todos", []))
+                tchanged = False
+                incoming_t = body.get("todos", [])
+                if isinstance(incoming_t, list):
+                    for it in incoming_t:
+                        page = _clean_todo_page(it)
+                        if page is None:
+                            continue
+                        idx = -1
+                        for i, x in enumerate(tlist):
+                            if x.get("id") == page["id"]:
+                                idx = i
+                                break
+                        if idx < 0:
+                            tlist.append(page)
+                            tchanged = True
+                        elif str(page.get("updated", "") or "") >= str(tlist[idx].get("updated", "") or ""):
+                            tlist[idx] = page
+                            tchanged = True
+                if tchanged:
+                    write_todos({"todos": tlist, "updated": datetime.now().isoformat(timespec="seconds")})
             sync_share_safe(force=True)
             return self._send(200, {"ok": True, "added": added, "updated": updated, "skipped": skipped})
 

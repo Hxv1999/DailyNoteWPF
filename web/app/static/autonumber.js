@@ -129,6 +129,7 @@
   }
 
   function tryParseNumber(line, prefix, token, suffix) {
+    if (!line) return null;
     var i = 0;
     while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
     var indentLen = i;
@@ -172,6 +173,7 @@
   var MULTI_RE = /^([ \t]*)([0-9]+(?:\.[0-9]+)+)([ \t]*)/;
 
   function tryMatchLine(line, rules) {
+    if (!line) return null;
     // 多级优先
     for (var i = 0; i < rules.length; i++) {
       var rule = rules[i];

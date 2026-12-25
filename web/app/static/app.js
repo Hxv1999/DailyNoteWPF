@@ -25,6 +25,14 @@
     stickyView: 'list',
     stickies: [],
     lastStickiesUpdated: '',
+    // 待办模式（独立页面）：多个待办页、完成框、提醒
+    todos: [],
+    lastTodosUpdated: '',
+    currentTodoId: null,
+    todoSaveTimer: null,
+    todoAlerted: {},
+    todoRemindCtx: null,
+    todoAudioCtx: null,
     calMonth: null,
     // 单独加密状态
     noteLocked: false,
@@ -40,7 +48,7 @@
     promptCb: null,
     promptValidate: null,
     activeAudio: null,
-    // 手机端底部导航当前页：notes / dates / stickies
+    // 手机端底部导航当前页：notes / dates / stickies / todos
     mtab: 'notes',
     // 自定义撤销栈：contenteditable 的原生 undo 会被 renumberEditor/自动链接的 DOM 改写破坏
     undoStack: [],
@@ -177,6 +185,17 @@
         });
     });
   }
+  // 删除加密项时循环校验密码，直到输入正确或取消
+  function askPasswordVerify(title, label, verify, cb) {
+    askPassword(title, label, function (pwd) {
+      if (pwd === null) { cb(null); return; }
+      var ok = false;
+      try { ok = !!verify(pwd); } catch (e) { ok = false; }
+      if (!ok) { toast('密码错误，请重试'); askPasswordVerify(title, label, verify, cb); return; }
+      cb(pwd);
+    });
+  }
+
   function askPassword(title, label, cb) {
     askPrompt({ title: title, label: label || '请输入密码解锁', password: true, placeholder: '输入密码' }, function (v) {
       cb(v === null ? null : v);
@@ -434,7 +453,7 @@
     filteredKeys().forEach(function (key) {
       var item = document.createElement('div');
       // 便签模式下不高亮任何日期，避免日期与便签同时出现选中态
-      var isActive = !state.currentStickyId && key === state.current;
+      var isActive = !isTodoOpen() && !state.currentStickyId && key === state.current;
       item.className = 'date-item' + (isActive ? ' active' : '');
       item.setAttribute('data-date', key);
       var label = document.createElement('span');
@@ -567,19 +586,25 @@
     var card = isNarrow() && !!(state.settings && state.settings.sticky_style === 'card');
     list.className = 'sticky-list' + (card ? ' card-style' : '');
     if ($('stickyCount')) $('stickyCount').textContent = state.stickies.length;
-    state.stickies.forEach(function (st, idx) {
+    var ordered = state.stickies.slice().sort(function (a, b) {
+      return (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    });
+    ordered.forEach(function (st, idx) {
       var item = document.createElement('div');
-      item.className = 'sticky-item' + (st.id === state.currentStickyId ? ' active' : '') + (card ? ' card-item sc-' + (idx % 6) : '');
+      var stickyActive = !isTodoOpen() && !!state.currentStickyId && st.id === state.currentStickyId;
+      item.className = 'sticky-item' + (st.pinned ? ' pinned' : '') + (stickyActive ? ' active' : '') + (card ? ' card-item sc-' + (idx % 6) : '');
       var name = document.createElement('span');
       name.className = 'st-name';
-      name.textContent = (st.locked ? '🔒 ' : '📌 ') + st.name;
+      name.textContent = (st.locked ? '🔒 ' : '') + st.name;
       var ops = document.createElement('span');
       ops.className = 'st-ops';
+      var pin = document.createElement('span'); pin.textContent = st.pinned ? '↓' : '↑'; pin.title = st.pinned ? '取消置顶' : '置顶';
       var rn = document.createElement('span'); rn.textContent = '✎'; rn.title = '重命名';
       var del = document.createElement('span'); del.textContent = '✕'; del.title = '删除';
+      pin.addEventListener('click', function (e) { e.stopPropagation(); toggleStickyPin(st); });
       rn.addEventListener('click', function (e) { e.stopPropagation(); renameSticky(st); });
       del.addEventListener('click', function (e) { e.stopPropagation(); deleteSticky(st); });
-      ops.appendChild(rn); ops.appendChild(del);
+      ops.appendChild(pin); ops.appendChild(rn); ops.appendChild(del);
       if (card) {
         var preview = document.createElement('div');
         preview.className = 'st-preview';
@@ -598,6 +623,7 @@
   }
 
   function finishOpenStickyUI(st, html, pwd) {
+    closeTodoMode();
     state.currentStickyId = st.id;
     state.rememberedStickyId = st.id;
     state.stickyView = 'edit';
@@ -605,7 +631,7 @@
     delete state.stickyLeftAt[st.id];
     setEditorEditable();
     setEditorHtml(html || '');
-    $('curDate').textContent = (st.locked ? '🔒 ' : '📌 ') + st.name;
+    $('curDate').textContent = (st.locked ? '🔒 ' : '') + st.name;
     state.dirty = false;
     state.lastUpdated = st.updated || '';
     resetUndoStack(); updateCounts(); setSaveState(st.locked ? '已加密' : '已保存');
@@ -616,6 +642,7 @@
   }
 
   function showLockedSticky(st) {
+    closeTodoMode();
     state.currentStickyId = st.id;
     state.rememberedStickyId = st.id;
     state.stickyView = 'edit';
@@ -706,26 +733,603 @@
       post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
         if (r && r.updated) state.lastStickiesUpdated = r.updated;
         renderStickyList();
-        if (st.id === state.currentStickyId) $('curDate').textContent = (st.locked ? '🔒 ' : '📌 ') + st.name;
+        if (st.id === state.currentStickyId) $('curDate').textContent = (st.locked ? '🔒 ' : '') + st.name;
       });
+    });
+  }
+
+  function toggleStickyPin(st) {
+    st.pinned = !st.pinned;
+    post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
+      if (r && r.updated) state.lastStickiesUpdated = r.updated;
+      renderStickyList();
     });
   }
 
   function deleteSticky(st) {
     confirm('确定删除便签「' + st.name + '」吗？此操作不可撤销。', function () {
-      state.stickies = state.stickies.filter(function (x) { return x.id !== st.id; });
-      delete state.stickyPasswords[st.id];
-      delete state.stickyLeftAt[st.id];
-      post('/api/stickies', { stickies: state.stickies, updated: localIso() }).then(function (r) {
-        if (r && r.updated) state.lastStickiesUpdated = r.updated;
-        if (st.id === state.currentStickyId) {
-          state.currentStickyId = null;
-          if (state.rememberedStickyId === st.id) { state.rememberedStickyId = ''; state.stickyView = 'list'; }
-          switchDate(todayStr());
+      var doDelete = function (pwd) {
+        if (!pwd && st.locked && st.cipher) return;
+        state.stickies = state.stickies.filter(function (x) { return x.id !== st.id; });
+        delete state.stickyPasswords[st.id];
+        delete state.stickyLeftAt[st.id];
+        var payload = { stickies: state.stickies, updated: localIso() };
+        if (pwd) { payload.passwords = {}; payload.passwords[st.id] = pwd; }
+        post('/api/stickies', payload).then(function (r) {
+          if (r && r.error === 'password_required') { toast('密码错误，删除已取消'); return; }
+          if (r && r.updated) state.lastStickiesUpdated = r.updated;
+          if (st.id === state.currentStickyId) {
+            state.currentStickyId = null;
+            if (state.rememberedStickyId === st.id) { state.rememberedStickyId = ''; state.stickyView = 'list'; }
+            switchDate(todayStr());
+          }
+          renderStickyList();
+        });
+      };
+      if (st.locked && st.cipher) {
+        askPasswordVerify('删除加密便签「' + st.name + '」', '该便签已单独加密，请输入密码确认删除',
+          function (pwd) { decryptItem(pwd, st.cipher); return true; },
+          doDelete);
+      } else doDelete('');
+    });
+  }
+
+  // ---------- 待办（与速记、便签分开）：多个待办页面、完成框、已完成为栏、到点提醒 ----------
+  function isTodoOpen() { return document.body.classList.contains('todo-open'); }
+  function closeTodoMode() { document.body.classList.remove('todo-open'); }
+  function todoFind(id) {
+    var hit = null;
+    state.todos.forEach(function (x) { if (x.id === id) hit = x; });
+    return hit;
+  }
+  function curTodoPage() {
+    if (!state.currentTodoId) return null;
+    return todoFind(state.currentTodoId);
+  }
+  function todoFindItem(page, itemId) {
+    var hit = null;
+    if (page && page.items) page.items.forEach(function (x) { if (x.id === itemId) hit = x; });
+    return hit;
+  }
+  function touchTodoItem(page, it) {
+    var now = localIso();
+    it.updated = now;
+    if (page) page.updated = now;
+  }
+  function touchTodoPage(page) { if (page) page.updated = localIso(); }
+
+  function parseLocalDateTime(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(s || ''));
+    if (!m) return null;
+    return new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10),
+                    parseInt(m[4], 10), parseInt(m[5], 10), 0, 0);
+  }
+  function remindInputValue(s) {
+    var m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(String(s || ''));
+    return m ? (m[1] + 'T' + m[2]) : '';
+  }
+  function defaultRemindValue() {
+    var d = new Date(Date.now() + 3600000);
+    d.setSeconds(0, 0);
+    d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5);
+    function p(n) { return n < 10 ? '0' + n : '' + n; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function fmtRemind(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(s || ''));
+    if (!m) return '';
+    var d = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10), parseInt(m[4], 10), parseInt(m[5], 10));
+    var now = new Date();
+    var hm = m[4] + ':' + m[5];
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) return '今天 ' + hm;
+    if (d.getFullYear() === now.getFullYear()) return parseInt(m[2], 10) + '月' + parseInt(m[3], 10) + '日 ' + hm;
+    return m[1] + '-' + m[2] + '-' + m[3] + ' ' + hm;
+  }
+
+  function loadTodos() {
+    return api('/api/todos').then(function (r) {
+      state.todos = r.todos || [];
+      state.lastTodosUpdated = r.updated || '';
+      if (state.currentTodoId && !todoFind(state.currentTodoId)) {
+        state.currentTodoId = state.todos.length ? state.todos[0].id : null;
+      }
+      renderTodoAll();
+      checkTodoReminders();
+    }).catch(function () { });
+  }
+  function saveTodos(silent) {
+    var payload = { todos: state.todos, updated: localIso() };
+    return post('/api/todos', payload).then(function (r) {
+      if (r && r.updated && String(r.updated) > String(state.lastTodosUpdated || '')) state.lastTodosUpdated = r.updated;
+      if (r && r.error && !silent) toast('待办保存失败');
+      return r;
+    }).catch(function () { if (!silent) toast('待办保存失败，请稍后重试'); });
+  }
+  function scheduleTodoSave() {
+    clearTimeout(state.todoSaveTimer);
+    state.todoSaveTimer = setTimeout(function () {
+      state.todoSaveTimer = null;
+      saveTodos(true);
+    }, 800);
+  }
+  function flushTodoSave() {
+    if (state.todoSaveTimer) {
+      clearTimeout(state.todoSaveTimer);
+      state.todoSaveTimer = null;
+      saveTodos(true);
+    }
+  }
+
+  function renderTodoAll() {
+    renderTodoSidebar();
+    renderTodoChips();
+    renderTodoPane();
+    updateTodoNotifyState();
+  }
+
+  function renderTodoSidebar() {
+    var list = $('todoList');
+    if (!list) return;
+    list.innerHTML = '';
+    if ($('todoCount')) $('todoCount').textContent = state.todos.length;
+    state.todos.forEach(function (page) {
+      var item = document.createElement('div');
+      var active = page.id === state.currentTodoId && isTodoOpen();
+      item.className = 'sticky-item todo-side-item' + (active ? ' active' : '');
+      if (active) item.classList.add('active');
+      var name = document.createElement('span');
+      name.className = 'st-name';
+      var left = (page.items || []).filter(function (x) { return !x.done; }).length;
+      name.textContent = page.name + (left ? ' · ' + left : '');
+      name.title = page.name;
+      var ops = document.createElement('span');
+      ops.className = 'st-ops';
+      var rn = document.createElement('span'); rn.textContent = '✎'; rn.title = '重命名';
+      var del = document.createElement('span'); del.textContent = '✕'; del.title = '删除';
+      rn.addEventListener('click', function (e) { e.stopPropagation(); renameTodoPage(page); });
+      del.addEventListener('click', function (e) { e.stopPropagation(); deleteTodoPage(page); });
+      ops.appendChild(rn); ops.appendChild(del);
+      item.appendChild(name); item.appendChild(ops);
+      item.addEventListener('click', function () { openTodoPage(page.id); });
+      list.appendChild(item);
+    });
+  }
+
+  function renderTodoChips() {
+    var chips = $('todoChips');
+    if (!chips) return;
+    chips.innerHTML = '';
+    state.todos.forEach(function (page) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'todo-chip' + (page.id === state.currentTodoId ? ' active' : '');
+      b.textContent = page.name;
+      b.title = page.name;
+      b.addEventListener('click', function () { openTodoPage(page.id); });
+      chips.appendChild(b);
+    });
+    var add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'todo-chip todo-chip-add';
+    add.textContent = '＋ 新建待办';
+    add.addEventListener('click', newTodoPage);
+    chips.appendChild(add);
+  }
+
+  function todoRemindMeta(it) {
+    if (!it.remindAt) return { cls: '', text: '⏰ 提醒', title: '点击设置提醒时间' };
+    var d = parseLocalDateTime(it.remindAt);
+    var label = fmtRemind(it.remindAt) || it.remindAt;
+    var title = '提醒时间：' + String(it.remindAt).replace('T', ' ');
+    if (it.reminded) return { cls: 'has reminded', text: '🔔 已提醒', title: title + '（已提醒，点击修改）' };
+    if (d && d.getTime() <= Date.now()) return { cls: 'past', text: '⏰ 已到点', title: title + '（已到点，点击修改）' };
+    return { cls: 'has', text: '⏰ ' + label, title: title + '（点击修改）' };
+  }
+
+  function buildTodoItemEl(page, it, done) {
+    var row = document.createElement('div');
+    row.className = 'todo-item' + (done ? ' done' : '');
+    row.setAttribute('data-id', it.id);
+
+    var cb = document.createElement('button');
+    cb.type = 'button';
+    cb.className = 'todo-check' + (done ? ' checked' : '');
+    cb.textContent = '✓';
+    cb.title = done ? '取消完成，移回未完成' : '标记完成，移到已完成';
+    cb.setAttribute('aria-label', cb.title);
+    cb.setAttribute('aria-pressed', done ? 'true' : 'false');
+    cb.addEventListener('click', function () { toggleTodoItem(page, it); });
+    row.appendChild(cb);
+
+    var main = document.createElement('div');
+    main.className = 'todo-main';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'todo-text';
+    input.value = it.text || '';
+    input.placeholder = '待办内容';
+    input.setAttribute('aria-label', '待办内容');
+    input.addEventListener('input', function () {
+      it.text = input.value;
+      touchTodoItem(page, it);
+      scheduleTodoSave();
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+    });
+    input.addEventListener('blur', function () {
+      var v = (input.value || '').trim();
+      if (!v) {
+        input.value = it.text || '';
+        if (!(it.text || '').trim()) toast('待办内容不能为空');
+        else toast('已保留原内容');
+        return;
+      }
+      if (v !== input.value) input.value = v;
+      if (v !== it.text) { it.text = v; touchTodoItem(page, it); }
+      flushTodoSave();
+    });
+    main.appendChild(input);
+
+    row.appendChild(main);
+
+    if (!done) {
+      var rm = todoRemindMeta(it);
+      var rb = document.createElement('button');
+      rb.type = 'button';
+      rb.className = 'todo-remind-btn ' + rm.cls;
+      rb.textContent = rm.text;
+      rb.title = rm.title;
+      rb.setAttribute('aria-label', rm.title);
+      rb.addEventListener('click', function () { openTodoRemind(page, it); });
+      row.appendChild(rb);
+    }
+
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'todo-del';
+    del.textContent = '✕';
+    del.title = '删除这条待办';
+    del.setAttribute('aria-label', '删除这条待办');
+    del.addEventListener('click', function () { deleteTodoItem(page, it); });
+    row.appendChild(del);
+    return row;
+  }
+
+  function renderTodoPane() {
+    var page = curTodoPage();
+    var nameEl = $('todoCurName');
+    var renameBtn = $('todoRenameBtn');
+    var delBtn = $('todoDeleteBtn');
+    var activeList = $('todoActiveList');
+    var doneList = $('todoDoneList');
+    if (!activeList || !doneList) return;
+    activeList.innerHTML = '';
+    doneList.innerHTML = '';
+    if (nameEl) nameEl.textContent = page ? page.name : '还没有待办页';
+    if (nameEl) nameEl.title = page ? page.name : '';
+    if (renameBtn) renameBtn.disabled = !page;
+    if (delBtn) delBtn.disabled = !page;
+    var items = page ? (page.items || []) : [];
+    var active = items.filter(function (x) { return !x.done; });
+    var done = items.filter(function (x) { return x.done; });
+    if ($('todoActiveCount')) $('todoActiveCount').textContent = active.length;
+    if ($('todoDoneCount')) $('todoDoneCount').textContent = done.length;
+    active.forEach(function (it) { activeList.appendChild(buildTodoItemEl(page, it, false)); });
+    done.forEach(function (it) { doneList.appendChild(buildTodoItemEl(page, it, true)); });
+    var empty = $('todoEmpty'), doneEmpty = $('todoDoneEmpty');
+    if (empty) {
+      empty.style.display = active.length ? 'none' : 'block';
+      empty.textContent = page ? '还没有待办，写一条吧' : '还没有待办页面，点击上方「＋ 新建待办」开始';
+    }
+    if (doneEmpty) doneEmpty.style.display = done.length ? 'none' : 'block';
+  }
+
+  function ensureTodoPage(silent) {
+    var page = curTodoPage();
+    if (page) return page;
+    page = {
+      id: 'td_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+      name: '我的待办', items: [], updated: localIso()
+    };
+    state.todos.push(page);
+    state.currentTodoId = page.id;
+    if (!silent) saveTodos();
+    return page;
+  }
+
+  function openTodoPage(id) {
+    var page = todoFind(id);
+    if (!page) return;
+    if (state.currentTodoId === id && isTodoOpen()) { renderTodoAll(); return; }
+    if (state.dirty) saveNow();
+    markCurrentLeft();
+    flushTodoSave();
+    state.currentTodoId = id;
+    document.body.classList.add('todo-open');
+    renderDates();
+    renderStickyList();
+    if (isNarrow()) {
+      state.mtab = 'todos';
+      document.body.setAttribute('data-mtab', 'todos');
+      positionNavIndicator('todos');
+    }
+    renderTodoAll();
+  }
+
+  function newTodoPage() {
+    askPrompt({ title: '新建待办', label: '待办页名称：', value: '未命名待办', placeholder: '例如：今天要做的事' }, function (name) {
+      if (name === null) return;
+      name = (name || '').trim() || '未命名待办';
+      var page = {
+        id: 'td_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+        name: name, items: [], updated: localIso()
+      };
+      state.todos.push(page);
+      state.currentTodoId = page.id;
+      saveTodos();
+      openTodoPage(page.id);
+      renderTodoAll();
+    });
+  }
+
+  function renameTodoPage(page) {
+    if (!page) return;
+    askPrompt({ title: '重命名待办', label: '待办页名称：', value: page.name, placeholder: '输入待办页名称' }, function (name) {
+      if (name === null) return;
+      var v = (name || '').trim();
+      if (!v) return;
+      page.name = v;
+      touchTodoPage(page);
+      saveTodos();
+      renderTodoAll();
+    });
+  }
+
+  function deleteTodoPage(page) {
+    if (!page) return;
+    confirm('确定删除待办页「' + page.name + '」吗？其中的待办会一并删除，不可恢复。', function () {
+      state.todos = state.todos.filter(function (x) { return x.id !== page.id; });
+      if (state.currentTodoId === page.id) {
+        state.currentTodoId = state.todos.length ? state.todos[0].id : null;
+      }
+      saveTodos();
+      renderTodoAll();
+      toast('已删除待办页');
+    });
+  }
+
+  function addTodoFromInput() {
+    var input = $('todoInput');
+    if (!input) return;
+    var text = (input.value || '').trim();
+    if (!text) { input.focus(); return; }
+    var page = ensureTodoPage(true);
+    var now = localIso();
+    var it = {
+      id: 'ti_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+      text: text, done: false, doneAt: '', remindAt: '', reminded: false,
+      created: now, updated: now
+    };
+    page.items = page.items || [];
+    page.items.push(it);
+    touchTodoItem(page, it);
+    input.value = '';
+    saveTodos();
+    renderTodoAll();
+    input.focus();
+  }
+
+  function toggleTodoItem(page, it) {
+    it.done = !it.done;
+    it.doneAt = it.done ? localIso() : '';
+    touchTodoItem(page, it);
+    saveTodos();
+    renderTodoAll();
+    toast(it.done ? '已完成，移到「已完成」' : '已恢复到「未完成」');
+  }
+
+  function deleteTodoItem(page, it) {
+    page.items = (page.items || []).filter(function (x) { return x.id !== it.id; });
+    touchTodoPage(page);
+    saveTodos();
+    renderTodoAll();
+    toast('已删除待办');
+  }
+
+  // ----- 待办提醒弹窗 -----
+  function openTodoRemind(page, it) {
+    if (!page || !it) return;
+    state.todoRemindCtx = { page: page, item: it };
+    $('todoRemindText').textContent = '待办：' + ((it.text || '').trim() || '（未填写）');
+    $('todoRemindAt').value = remindInputValue(it.remindAt) || defaultRemindValue();
+    $('todoRemindClear').style.display = it.remindAt ? '' : 'none';
+    $('todoRemindPanel').style.display = 'flex';
+    setTimeout(function () { try { $('todoRemindAt').focus(); } catch (e) { } }, 60);
+  }
+  function closeTodoRemind() {
+    state.todoRemindCtx = null;
+    $('todoRemindPanel').style.display = 'none';
+  }
+  function submitTodoRemind() {
+    var ctx = state.todoRemindCtx;
+    if (!ctx) { closeTodoRemind(); return; }
+    var v = ($('todoRemindAt').value || '').slice(0, 16);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v) || !parseLocalDateTime(v)) {
+      toast('请选择有效的提醒时间'); return;
+    }
+    if (ctx.item.done) { closeTodoRemind(); toast('已完成的待办不需要提醒'); return; }
+    ctx.item.remindAt = v;
+    ctx.item.reminded = false;
+    touchTodoItem(ctx.page, ctx.item);
+    closeTodoRemind();
+    saveTodos();
+    renderTodoAll();
+    toast('已设置提醒：' + fmtRemind(v));
+    if ('Notification' in window && Notification.permission === 'default') {
+      try {
+        Notification.requestPermission().then(function () { updateTodoNotifyState(); }).catch(function () { });
+      } catch (e) { }
+    }
+  }
+  function clearTodoRemind() {
+    var ctx = state.todoRemindCtx;
+    if (!ctx) { closeTodoRemind(); return; }
+    ctx.item.remindAt = '';
+    ctx.item.reminded = false;
+    touchTodoItem(ctx.page, ctx.item);
+    closeTodoRemind();
+    saveTodos();
+    renderTodoAll();
+    toast('已清除提醒');
+  }
+
+  // ----- 到点提醒：系统通知 + 页面内弹层 + 提示音 -----
+  function updateTodoNotifyState() {
+    var el = $('todoNotifyState'), btn = $('todoNotifyBtn');
+    if (!el || !btn) return;
+    if (!('Notification' in window)) {
+      el.textContent = '🔔 当前环境不支持系统通知：到点会在页面内弹层提醒';
+      el.classList.remove('on');
+      btn.textContent = '测试提醒';
+      return;
+    }
+    var p = Notification.permission;
+    if (p === 'granted') {
+      el.textContent = '🔔 系统通知已开启：到点会弹出浏览器通知，并在页面内提醒';
+      el.classList.add('on');
+      btn.textContent = '发送测试提醒';
+    } else if (p === 'denied') {
+      el.textContent = '🔔 系统通知被拒绝：仍会在页面内弹层提醒（可在浏览器设置中允许通知）';
+      el.classList.remove('on');
+      btn.textContent = '测试提醒';
+    } else {
+      el.textContent = '🔔 系统通知未开启：点击右侧授权（未授权也会页面内提醒）';
+      el.classList.remove('on');
+      btn.textContent = '开启系统通知';
+    }
+  }
+  function playTodoChime() {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!state.todoAudioCtx) state.todoAudioCtx = new AC();
+      var ctx = state.todoAudioCtx;
+      if (ctx.state === 'suspended') { try { ctx.resume(); } catch (e) { } }
+      var t = ctx.currentTime + 0.02;
+      [880, 1174.66].forEach(function (freq, i) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, t + i * 0.18);
+        g.gain.exponentialRampToValueAtTime(0.18, t + i * 0.18 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.18 + 0.28);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t + i * 0.18); o.stop(t + i * 0.18 + 0.32);
+      });
+    } catch (e) { }
+  }
+  function showTodoReminder(info) {
+    playTodoChime();
+    // 1）页面内提醒卡片：即使没有系统通知权限也不会漏掉
+    var host = $('todoAlerts');
+    if (host) {
+      var card = document.createElement('div');
+      card.className = 'todo-alert';
+      var title = document.createElement('div');
+      title.className = 'ta-title';
+      title.textContent = '⏰ 待办提醒' + (info.pageName ? ' · ' + info.pageName : '');
+      var text = document.createElement('div');
+      text.className = 'ta-text';
+      text.textContent = info.text || '待办时间到了';
+      var foot = document.createElement('div');
+      foot.className = 'ta-foot';
+      var view = document.createElement('button');
+      view.type = 'button'; view.className = 'ta-btn primary'; view.textContent = '查看';
+      var ok = document.createElement('button');
+      ok.type = 'button'; ok.className = 'ta-btn'; ok.textContent = '知道了';
+      var dismiss = function () { if (card.parentNode) card.parentNode.removeChild(card); };
+      view.addEventListener('click', function () {
+        dismiss();
+        if (info.pageId && todoFind(info.pageId)) openTodoPage(info.pageId);
+      });
+      ok.addEventListener('click', dismiss);
+      foot.appendChild(view); foot.appendChild(ok);
+      card.appendChild(title); card.appendChild(text); card.appendChild(foot);
+      host.appendChild(card);
+    }
+    // 2）系统通知（已授权时）
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        var n = new Notification('待办提醒 · ' + (info.pageName || '待办'), {
+          body: info.text || '待办时间到了',
+          tag: 'dailynote-todo-' + (info.itemId || 'test') + '-' + (info.remindAt || ''),
+          icon: 'favicon.png'
+        });
+        n.onclick = function () {
+          try { window.focus(); } catch (e) { }
+          if (info.pageId && todoFind(info.pageId)) openTodoPage(info.pageId);
+          try { n.close(); } catch (e) { }
+        };
+      } catch (e) { }
+    }
+  }
+  function checkTodoReminders() {
+    var now = Date.now();
+    var due = [];
+    var changed = false;
+    state.todos.forEach(function (page) {
+      (page.items || []).forEach(function (it) {
+        if (it.done || it.reminded || !it.remindAt) return;
+        var d = parseLocalDateTime(it.remindAt);
+        if (!d || d.getTime() > now) return;
+        var key = page.id + '|' + it.id + '|' + it.remindAt;
+        if (state.todoAlerted[key]) {
+          // 已经弹过提醒（防止保存失败时每 2 秒重复提醒），补记状态
+          it.reminded = true; touchTodoItem(page, it); changed = true; return;
         }
-        renderStickyList();
+        state.todoAlerted[key] = true;
+        it.reminded = true;
+        touchTodoItem(page, it);
+        changed = true;
+        due.push({ pageId: page.id, pageName: page.name, itemId: it.id, text: it.text, remindAt: it.remindAt });
       });
     });
+    if (!changed) return;
+    saveTodos(true);
+    if (isTodoOpen()) renderTodoAll();
+    else renderTodoSidebar();
+    due.forEach(function (d) { showTodoReminder(d); });
+  }
+  function onTodoNotifyBtn() {
+    function doTest() {
+      var page = curTodoPage();
+      playTodoChime();
+      showTodoReminder({
+        pageId: page ? page.id : '',
+        pageName: page ? page.name : '待办',
+        itemId: 'test',
+        text: '这是一条测试提醒，到点就是这样通知你的',
+        remindAt: ''
+      });
+    }
+    if (!('Notification' in window)) {
+      toast('当前环境不支持系统通知，使用页面内提醒');
+      doTest();
+      return;
+    }
+    if (Notification.permission === 'granted') { doTest(); return; }
+    if (Notification.permission === 'denied') {
+      toast('系统通知已被拒绝，使用页面内提醒');
+      doTest();
+      return;
+    }
+    try {
+      Notification.requestPermission().then(function (p) {
+        updateTodoNotifyState();
+        if (p === 'granted') { toast('系统通知已开启'); doTest(); }
+        else { toast('未获得通知权限，仍会使用页面内提醒'); doTest(); }
+      }).catch(function () { updateTodoNotifyState(); doTest(); });
+    } catch (e) { updateTodoNotifyState(); doTest(); }
   }
 
   // ---------- 日历选择 ----------
@@ -817,6 +1421,7 @@
   function switchDate(date) {
     if (state.dirty) saveNow();
     markCurrentLeft();
+    closeTodoMode();
     state.currentStickyId = null;   // 切回按日期模式
     state.current = date;
     $('curDate').textContent = date + (date === todayStr() ? '（今天）' : '');
@@ -867,6 +1472,8 @@
 
   // ---------- 自动同步：检测共享目录里 .hx 是否被 Windows 端改过 ----------
   function checkRemoteChange() {
+    // 到点提醒始终检查：即使正在输入速记/便签，也不能漏掉待办提醒
+    checkTodoReminders();
     // 日期列表始终轮询：Windows 新建 yyyy-MM-dd-N 后，飞牛端立即出现
     api('/api/dates').then(function (r) {
       var keys = r.keys || [];
@@ -878,6 +1485,22 @@
       }
     }).catch(function () { });
 
+    // 待办文件始终轮询：Windows 新建/修改/完成待办后立即同步；正在改待办文字时不打断输入
+    api('/api/todos').then(function (r) {
+      var remote = r.updated || '';
+      if (!remote || remote === state.lastTodosUpdated) return;
+      var ae = document.activeElement;
+      if (ae && ae.classList && ae.classList.contains('todo-text')) return;
+      flushTodoSave();
+      state.todos = r.todos || [];
+      state.lastTodosUpdated = remote;
+      if (state.currentTodoId && !todoFind(state.currentTodoId)) {
+        state.currentTodoId = state.todos.length ? state.todos[0].id : null;
+      }
+      renderTodoAll();
+      checkTodoReminders();
+    }).catch(function () { });
+
     if (state.dirty || state.composing || state.applyingRemote) return;
     var curStickyId = state.currentStickyId;
     // 便签文件始终轮询：即使当前在日期模式，Windows 新建/修改便签也要立刻显示
@@ -887,7 +1510,7 @@
         state.stickies = r.stickies || [];
         state.lastStickiesUpdated = remote;
         renderStickyList();
-        if (state.currentStickyId) {
+        if (state.currentStickyId && !isTodoOpen()) {
           var cur = null;
           state.stickies.forEach(function (x) { if (x.id === state.currentStickyId) cur = x; });
           if (cur) {
@@ -918,7 +1541,7 @@
                 state.applyingRemote = true;
                 setEditorEditable();
                 setEditorHtml(cur.html || '');
-                $('curDate').textContent = '📌 ' + cur.name;
+                $('curDate').textContent = cur.name;
                 state.lastUpdated = cur.updated || '';
                 state.dirty = false;
                 resetUndoStack(); updateCounts(); setSaveState('已保存');
@@ -937,7 +1560,7 @@
       }
     }).catch(function () { });
 
-    if (state.currentStickyId || !state.current) return;
+    if (state.currentStickyId || !state.current || isTodoOpen()) return;
     var curKey = state.current;
     api('/api/note?date=' + encodeURIComponent(state.current)).then(function (r) {
       if (!state.current || state.current !== curKey || state.dirty || state.composing || state.applyingRemote) return;
@@ -1776,6 +2399,52 @@
   }
 
   // ---------- 图片 / 纯文本粘贴 ----------
+  // 计算多行纯文本粘贴各行应补的编号前缀：空行不打断编号，避免 cur 置空后崩溃
+  function pasteNumberPrefixes(seedLine, lines, rs, seedIsCurrentLine) {
+    var prefixes = lines.length > 1 ? lines.map(function () { return ''; }) : null;
+    if (!prefixes) return prefixes;
+    var cur = null, start = 0;
+    var w1 = AN.nextPrefix(seedLine, rs);
+    if (w1) {
+      // 光标所在行可能只是纯编号行（如 "3."），此时 nextPrefix 报 exitList=true，
+      // 但第一行填入后该行才完整，续编种子须为 seedLine + lines[0]。
+      if (seedIsCurrentLine) { cur = seedLine + lines[0]; start = 1; } // 第一行拼在当前光标所在行
+      else if (!w1.exitList) { prefixes[0] = w1.prefix; cur = w1.prefix + lines[0]; start = 1; }
+    } else {
+      var w2 = AN.nextPrefix(lines[0], rs);
+      if (w2 && !w2.exitList) { cur = lines[0]; start = 0; }
+    }
+    if (cur !== null) {
+      for (var i = start; i < lines.length; i++) {
+        // Excel 一列单元格复制时常常夹带空行：空行不打断编号延续，也不能把 cur 置空
+        if (!lines[i].trim()) continue;
+        // 行内已自带编号则原样保留，并作为后续续编的种子，避免重复加编号
+        var lead = AN.leadingNumberLength(lines[i], rs);
+        if (lead > 0 && lines[i].substring(lead).trim()) { cur = lines[i]; continue; }
+        var nx = AN.nextPrefix(cur, rs);
+        if (!nx || nx.exitList) break;
+        prefixes[i] = nx.prefix;
+        cur = nx.prefix + lines[i];
+      }
+    }
+    return prefixes;
+  }
+
+  // 无有效光标/选区（如手机端右键粘贴）时追加到末尾，同样延续编号
+  function appendPlainTextLines(editor, text) {
+    var lines = text.split('\n');
+    var rs = rules();
+    var seed = editor.lastChild ? blockPlainText(editor.lastChild) : '';
+    var prefixes = pasteNumberPrefixes(seed, lines, rs, false);
+    var last = null;
+    for (var i = 0; i < lines.length; i++) {
+      var p = makeLine((prefixes ? prefixes[i] : '') + lines[i]);
+      editor.appendChild(p);
+      last = p;
+    }
+    if (last) setCaretInBlock(last, blockPlainText(last).length);
+  }
+
   // 把多行纯文本（如 Excel 多单元格：制表符分列、换行分行）按行插入编辑器
   function insertPlainTextAtCaret(raw) {
     var text = String(raw || '').replace(/\r\n?/g, '\n');
@@ -1783,10 +2452,7 @@
     var editor = $('editor');
     var sel = window.getSelection();
     if (!sel || !sel.rangeCount || !editor.contains(sel.getRangeAt(0).startContainer)) {
-      var lines0 = text.split('\n');
-      var last0 = null;
-      lines0.forEach(function (ln) { var p = makeLine(ln); editor.appendChild(p); last0 = p; });
-      if (last0) setCaretInBlock(last0, blockPlainText(last0).length);
+      appendPlainTextLines(editor, text);
       return;
     }
     var range = sel.getRangeAt(0);
@@ -1797,10 +2463,7 @@
     }
     var block = blockFromRange(range);
     if (!block) {
-      var lines1 = text.split('\n');
-      var last1 = null;
-      lines1.forEach(function (ln) { var p = makeLine(ln); editor.appendChild(p); last1 = p; });
-      if (last1) setCaretInBlock(last1, blockPlainText(last1).length);
+      appendPlainTextLines(editor, text);
       return;
     }
     var bare = block.nodeType === 3;
@@ -1809,23 +2472,56 @@
     off = Math.max(0, Math.min(off, full.length));
     var before = full.substring(0, off), after = full.substring(off);
     var lines = text.split('\n');
+    // 多行纯文本粘贴（如 Excel 多单元格）：每一行换行都按回车编号规则自动延续编号
+    var rs = rules();
+    var prefixes = pasteNumberPrefixes(full, lines, rs, true);
     var created = [];
     for (var i = 0; i < lines.length; i++) {
-      var part = (i === 0 ? before : '') + lines[i] + (i === lines.length - 1 ? after : '');
+      var part = (i === 0 ? before : (prefixes ? prefixes[i] : '')) + lines[i] + (i === lines.length - 1 ? after : '');
       var p = makeLine(part);
       editor.insertBefore(p, block);
       created.push(p);
     }
     editor.removeChild(block);
     if (!editor.firstChild) editor.appendChild(makeLine(''));
+    // 列表中间粘贴时，后续同规则编号自动顺延（末尾粘贴不重排，保留用户手写起始号）
     var lastP = created[created.length - 1];
-    var caretOff = (lines.length === 1 ? before.length : 0) + lines[lines.length - 1].length;
+    if (prefixes && (lastP.nextSibling || (after && after.trim()))) renumberEditor();
+    var lastPrefixLen = prefixes ? AN.leadingNumberLength(blockPlainText(lastP), rs) : 0;
+    var caretOff = (lines.length === 1 ? before.length : lastPrefixLen) + lines[lines.length - 1].length;
     setCaretInBlock(lastP, caretOff);
   }
 
   function handlePaste(e) {
     var cd = e.clipboardData;
     if (!cd) return;
+    var text = cd.getData('text/plain') || '';
+    var html = cd.getData('text/html') || '';
+    // Excel / WPS 表格或网页富文本列表复制：一律按多行纯文本粘贴并延续编号，
+    // 且必须先于 image/* 判定：部分浏览器/办公软件会同时提供位图，否则会贴成图片。
+    var htmlBlocks = /<table\b|<tr\b|<td\b|<th\b|urn:schemas-microsoft-com:office:excel|ProgId.*Excel/i.test(html) ||
+                    (html.match(/<p\b|<div\b|<li\b|<br\s*\/?>/gi) || []).length >= 2;
+    var textMultiline = /\t/.test(text) || /\n/.test(text.replace(/\s+$/, ''));
+    if (htmlBlocks && !textMultiline && html) {
+      // 剪贴板只有 HTML 块时提取分行纯文本，避免浏览器默认富文本粘贴丢掉自动编号
+      var parsed = new DOMParser().parseFromString(html, 'text/html');
+      var raw = parsed.body.innerHTML
+        .replace(/<br\s*\/?>/gi, '\u0001')
+        .replace(/<\/?(p|div|li|tr|h[1-6])\b[^>]*>/gi, '\n')
+        .replace(/<\/t[dh]>/gi, '\t')
+        .replace(/\n{2,}/g, '\n')
+        .replace(/\u0001/g, '\n');
+      var tmp = document.createElement('div');
+      tmp.innerHTML = raw;
+      text = (tmp.textContent || '').replace(/\r\n?/g, '\n').replace(/^\n+|\n+$/g, '');
+      textMultiline = /\t/.test(text) || /\n/.test(text.replace(/\s+$/, ''));
+    }
+    if (text && (htmlBlocks || textMultiline)) {
+      e.preventDefault();
+      insertPlainTextAtCaret(text);
+      scheduleUndoCommit(); scheduleSave(); updateCounts();
+      return;
+    }
     var items = cd.items;
     if (items) {
       for (var i = 0; i < items.length; i++) {
@@ -1846,19 +2542,7 @@
         }
       }
     }
-    var text = cd.getData('text/plain') || '';
     if (!text) return;
-    var html = cd.getData('text/html') || '';
-    // Excel / WPS 表格复制：HTML 里带 table 或纯文本带制表符/换行 → 一律按纯文本粘贴，
-    // 保留列间制表符与行间换行，不再贴成乱码表格。
-    var tableLike = /<table\b|<tr\b|<td\b|<th\b|urn:schemas-microsoft-com:office:excel|ProgId.*Excel/i.test(html) ||
-                    /\t/.test(text) || /\n/.test(text.replace(/\s+$/, ''));
-    if (tableLike) {
-      e.preventDefault();
-      insertPlainTextAtCaret(text);
-      scheduleUndoCommit(); scheduleSave(); updateCounts();
-      return;
-    }
     // 纯文本 URL/邮箱自动转超链接
     if (/^(https?:\/\/|www\.|[\w.+-]+@[\w-]+\.[\w.]+)\s*$/i.test(text.trim())) {
       e.preventDefault();
@@ -2036,15 +2720,25 @@
   }
   function hideDateContextMenu() { $('dateContextMenu').style.display = 'none'; }
 
+  function doDeleteNoteItem(key, pwd) {
+    post('/api/note/delete', { key: key, password: pwd || '' }).then(function (r) {
+      if (r && r.error === 'password_required') { toast('密码错误，删除已取消'); return; }
+      return loadDates().then(function () {
+        if (state.current === key) switchDate(todayStr());
+        else renderDates();
+        toast('已删除 ' + key);
+      });
+    }).catch(function (e) { toast('删除失败：' + e.message); });
+  }
   function deleteNoteItem(key) {
     if (!key) return;
     confirm('确定删除「' + key + '」吗？此操作不可撤销。', function () {
-      post('/api/note/delete', { key: key }).then(function () {
-        return loadDates().then(function () {
-          if (state.current === key) switchDate(todayStr());
-          else renderDates();
-          toast('已删除 ' + key);
-        });
+      api('/api/note?date=' + encodeURIComponent(key)).then(function (info) {
+        if (info && info.locked && info.cipher) {
+          askPasswordVerify('删除加密速记 ' + key, '这篇速记已单独加密，请输入密码确认删除',
+            function (pwd) { decryptItem(pwd, info.cipher); return true; },
+            function (pwd) { if (pwd !== null) doDeleteNoteItem(key, pwd); });
+        } else doDeleteNoteItem(key, '');
       }).catch(function (e) { toast('删除失败：' + e.message); });
     });
   }
@@ -2088,7 +2782,13 @@
     else if (act === 'copy') { document.execCommand('copy'); }
     else if (act === 'paste') {
       if (navigator.clipboard && navigator.clipboard.readText) {
-        navigator.clipboard.readText().then(function (t) { insertNode(document.createTextNode(t)); scheduleSave(); }).catch(function () { toast('请使用 Ctrl+V 粘贴'); });
+        navigator.clipboard.readText().then(function (t) {
+          if (!t) return;
+          editor.focus();
+          restoreSelection(state.ctxRange);
+          insertPlainTextAtCaret(t);
+          scheduleUndoCommit(); scheduleSave(); updateCounts();
+        }).catch(function () { toast('请使用 Ctrl+V 粘贴'); });
       } else toast('请使用 Ctrl+V 粘贴');
     }
     else if (act === 'unlink') {
@@ -2245,7 +2945,7 @@
       a.download = fname;
       document.body.appendChild(a); a.click();
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
-      setBackupStatus('已导出：' + fname + '（' + (data.notes || []).length + ' 篇速记、' + (data.stickies || []).length + ' 个便签）');
+      setBackupStatus('已导出：' + fname + '（' + (data.notes || []).length + ' 篇速记、' + (data.stickies || []).length + ' 个便签、' + (data.todos || []).length + ' 个待办页）');
       toast('备份已导出');
     }).catch(function (e) { setBackupStatus('导出失败：' + e.message); toast('导出失败'); });
   }
@@ -2266,6 +2966,8 @@
         return loadDates().then(function () {
           renderDates();
           return loadStickies();
+        }).then(function () {
+          return loadTodos();
         }).then(function () {
           if (state.currentStickyId) {
             var st = currentSticky();
@@ -2335,6 +3037,17 @@
       navigator.clipboard.writeText(key).then(function () { done(true); }).catch(function () { done(fallbackCopyText(key)); });
     } else {
       done(fallbackCopyText(key));
+    }
+  }
+  function copyWinDownload() {
+    var a = $('winDownloadLink');
+    var url = a ? (a.href || a.textContent || '').trim() : '';
+    if (!url) { toast('未获取到下载地址'); return; }
+    function done(ok) { toast(ok ? '已复制 Windows 端下载地址' : '复制失败，请长按或手动选择复制'); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(function () { done(true); }).catch(function () { done(fallbackCopyText(url)); });
+    } else {
+      done(fallbackCopyText(url));
     }
   }
   // ---------- 手机端设置：默认显示分组列表，点击分组进入详细设置 ----------
@@ -2550,10 +3263,13 @@
       setSidebarCollapsed(isNarrow());
       renderStickyList();
       if (isNarrow()) {
+        if (document.body.classList.contains('todo-open')) state.mtab = 'todos';
         if (!document.body.getAttribute('data-mtab')) document.body.setAttribute('data-mtab', state.mtab || 'notes');
+        else document.body.setAttribute('data-mtab', state.mtab || 'notes');
         setTimeout(function () { positionNavIndicator(); }, 80);
       } else {
         document.body.removeAttribute('data-mtab');
+        if (isTodoOpen()) state.mtab = 'notes';
       }
     };
     if (narrowQuery && narrowQuery.addEventListener) narrowQuery.addEventListener('change', onResize);
@@ -2595,7 +3311,7 @@
   // 统一的手机端页面切换；注意 'sticky-edit' 表示正在编辑某条便签，导航仍高亮「便签」
   function applyMobileTab(tab, opts) {
     opts = opts || {};
-    if (tab !== 'notes' && tab !== 'stickies' && tab !== 'sticky-edit' && tab !== 'dates') tab = 'notes';
+    if (tab !== 'notes' && tab !== 'stickies' && tab !== 'sticky-edit' && tab !== 'dates' && tab !== 'todos') tab = 'notes';
     if (tab === 'stickies') {
       if (state.mtab === 'sticky-edit') {
         // 正在编辑便签时再点底部「便签」→ 回到便签列表
@@ -2622,10 +3338,27 @@
     if (tab === 'notes' && state.currentStickyId && !opts.keepSticky) {
       switchDate(state.current || todayStr());
     }
-    // 手机端切到其它页面（速记 / 便签列表 / 其它）也视为离开当前速记/便签
+    // 手机端切到其它页面（速记 / 便签列表 / 待办 / 其它）也视为离开当前速记/便签
     if (isNarrow() && tab !== 'sticky-edit' && state.mtab !== tab) markCurrentLeft();
     state.mtab = tab;
     document.body.setAttribute('data-mtab', tab);
+    if (tab !== 'todos') {
+      closeTodoMode();
+      renderTodoSidebar();
+      renderDates();
+      renderStickyList();
+    } else {
+      if (state.dirty) saveNow();
+      flushTodoSave();
+      document.body.classList.add('todo-open');
+      renderDates();
+      renderStickyList();
+      if (!state.currentTodoId || !todoFind(state.currentTodoId)) {
+        if (state.todos.length) state.currentTodoId = state.todos[0].id;
+        else ensureTodoPage(true);
+      }
+      renderTodoAll();
+    }
     if (tab !== 'notes') hideContextMenu();
     if (tab === 'stickies') { state.stickyView = 'list'; renderStickyList(); }
     positionNavIndicator(tab);
@@ -2682,63 +3415,41 @@
     var backDates = $('datesBackBtn');
     if (backDates) backDates.addEventListener('click', function () { haptic(8); setMobileTab('notes'); });
     positionNavIndicator(state.mtab || 'notes');
-    // 手机端软键盘适配（安卓与 iPhone 统一）：
-    // 安卓 WebView / resizes-content 会直接把布局视口压矮（innerHeight 变小），iPhone 只缩 visualViewport；
-    // 因此同时用「输入框聚焦 + 视口高度差 + 横竖屏基线」判断键盘态，键盘态下隐藏底部导航与顶栏、页面高度贴合可视区，
-    // 避免导航被顶到键盘上方挤压编辑区。
+    // 手机端软键盘适配：页面高度锁定为无键盘时的完整高度，键盘直接覆盖在下方，
+    // 编辑区与底部导航都不随软键盘弹出而压缩、上移（安卓 WebView / iPhone 统一）。
     (function () {
-      var baseH = Math.max(window.innerHeight || 0, window.visualViewport ? window.visualViewport.height : 0);
+      var lockedH = 0;
       var raf = 0;
-      var isEditable = function (el) {
-        if (!el) return false;
-        if (el.isContentEditable) return true;
-        var tag = (el.tagName || '').toLowerCase();
-        if (tag === 'textarea') return true;
-        if (tag === 'input') {
-          var t = (el.getAttribute('type') || 'text').toLowerCase();
-          return ['text', 'search', 'number', 'password', 'email', 'url', 'tel'].indexOf(t) >= 0;
-        }
-        return false;
-      };
-      var coarse = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-      var syncKb = function () {
+      var applyHeight = function () {
         raf = 0;
-        var vv = window.visualViewport;
-        var ih = window.innerHeight || 0;
-        var vh = vv ? vv.height : ih;
         if (!isNarrow()) {
-          document.body.classList.remove('kb-open');
           document.documentElement.style.removeProperty('--app-h');
-          baseH = Math.max(ih, vh);
+          document.body.classList.remove('kb-open');
+          lockedH = 0;
           return;
         }
-        if (ih > baseH && !document.body.classList.contains('kb-open')) baseH = ih;
-        var vvDiff = ih - vh;          // iPhone / Chrome（只缩小可视视口）
-        var layoutShrink = baseH - ih; // 安卓 WebView（压缩布局视口）
-        var focused = isEditable(document.activeElement);
-        var kb = vvDiff > 140 || (focused && (layoutShrink > 100 || (coarse && vvDiff > 60)));
-        document.body.classList.toggle('kb-open', kb);
-        if (kb) document.documentElement.style.setProperty('--app-h', Math.max(200, Math.round(vh)) + 'px');
-        else document.documentElement.style.removeProperty('--app-h');
-        if (!kb) positionNavIndicator();
+        var ih = window.innerHeight || 0;
+        var vh = window.visualViewport ? window.visualViewport.height : ih;
+        var full = Math.max(ih, vh);
+        // 仅首次或键盘收起、视口基本恢复时更新基线；键盘弹出期间保持锁定不变
+        if (!lockedH || full >= lockedH * 0.92) {
+          lockedH = full;
+          document.documentElement.style.setProperty('--app-h', Math.round(lockedH) + 'px');
+        }
+        document.body.classList.remove('kb-open');
+        positionNavIndicator();
       };
-      var scheduleKb = function () { if (!raf) raf = window.requestAnimationFrame(syncKb); };
-      window.addEventListener('resize', scheduleKb);
+      var schedule = function () { if (!raf) raf = window.requestAnimationFrame(applyHeight); };
+      window.addEventListener('resize', schedule);
       window.addEventListener('orientationchange', function () {
-        setTimeout(function () {
-          baseH = Math.max(window.innerHeight || 0, window.visualViewport ? window.visualViewport.height : 0);
-          syncKb();
-          positionNavIndicator();
-        }, 320);
+        lockedH = 0;
+        setTimeout(applyHeight, 350);
       });
-      document.addEventListener('focusin', scheduleKb, true);
-      document.addEventListener('focusout', function () { setTimeout(scheduleKb, 60); }, true);
-      window.addEventListener('blur', function () { setTimeout(scheduleKb, 80); });
       if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', scheduleKb);
-        window.visualViewport.addEventListener('scroll', scheduleKb);
+        window.visualViewport.addEventListener('resize', schedule);
+        window.visualViewport.addEventListener('scroll', schedule);
       }
-      syncKb();
+      applyHeight();
     })();
   }
 
@@ -2750,7 +3461,8 @@
     wrap.classList.toggle('collapsed', !!collapsed);
     if (btn) {
       btn.textContent = collapsed ? '▸' : '▾';
-      btn.title = (collapsed ? '展开' : '收起') + (kind === 'date' ? '速记笔记' : '便签');
+      var kindLabel = kind === 'date' ? '速记笔记' : (kind === 'sticky' ? '便签' : '待办');
+      btn.title = (collapsed ? '展开' : '收起') + kindLabel;
     }
   }
   function initFolds() {
@@ -2759,6 +3471,9 @@
     });
     $('stickyToggleBtn').addEventListener('click', function () {
       setSectionCollapsed('sticky', !$('stickyWrap').classList.contains('collapsed'));
+    });
+    if ($('todoToggleBtn')) $('todoToggleBtn').addEventListener('click', function () {
+      setSectionCollapsed('todo', !$('todoWrap').classList.contains('collapsed'));
     });
   }
 
@@ -2842,6 +3557,7 @@
     $('saveSettings').addEventListener('click', function () { haptic(12); saveSettings(); });
     $('applyDataDir').addEventListener('click', applyDataDir);
     if ($('copyAccessKey')) $('copyAccessKey').addEventListener('click', copyAccessKey);
+    if ($('copyWinDownload')) $('copyWinDownload').addEventListener('click', copyWinDownload);
     $('dirSelect').addEventListener('change', function () { $('dataDirInput').value = this.value; });
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -2902,6 +3618,28 @@
       renderCalendar();
     });
     $('newStickyBtn').addEventListener('click', newSticky);
+
+    // 待办事件
+    if ($('newTodoBtn')) $('newTodoBtn').addEventListener('click', newTodoPage);
+    if ($('todoAddBtn')) $('todoAddBtn').addEventListener('click', addTodoFromInput);
+    if ($('todoInput')) $('todoInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); addTodoFromInput(); }
+    });
+    if ($('todoRenameBtn')) $('todoRenameBtn').addEventListener('click', function () {
+      var p = curTodoPage(); if (p) renameTodoPage(p);
+    });
+    if ($('todoDeleteBtn')) $('todoDeleteBtn').addEventListener('click', function () {
+      var p = curTodoPage(); if (p) deleteTodoPage(p);
+    });
+    if ($('todoNotifyBtn')) $('todoNotifyBtn').addEventListener('click', onTodoNotifyBtn);
+    if ($('todoRemindOk')) $('todoRemindOk').addEventListener('click', submitTodoRemind);
+    if ($('todoRemindClear')) $('todoRemindClear').addEventListener('click', clearTodoRemind);
+    if ($('todoRemindCancel')) $('todoRemindCancel').addEventListener('click', closeTodoRemind);
+    if ($('todoRemindClose')) $('todoRemindClose').addEventListener('click', closeTodoRemind);
+    if ($('todoRemindPanel')) {
+      var rmMask = $('todoRemindPanel').querySelector('.modal-mask');
+      if (rmMask) rmMask.addEventListener('click', closeTodoRemind);
+    }
 
     // 通用输入弹窗
     $('promptClose').addEventListener('click', function () { closePrompt(null); });
@@ -2989,9 +3727,9 @@
     $('moveTimeOk').addEventListener('click', doMoveTime);
 
     // 离开前保存
-    window.addEventListener('beforeunload', function () { if (state.dirty) saveNow(); });
+    window.addEventListener('beforeunload', function () { if (state.dirty) saveNow(); flushTodoSave(); });
     // iOS / 移动端从后台切走或关闭页面时，再补一次立即保存
-    window.addEventListener('pagehide', function () { if (state.dirty) saveNow(); });
+    window.addEventListener('pagehide', function () { if (state.dirty) saveNow(); flushTodoSave(); });
 
     // 离开后自动锁定：切到后台/其它应用视为离开；回到前台时超时则已锁回占位
     document.addEventListener('visibilitychange', function () {
@@ -3015,7 +3753,7 @@
       state.settings = s;
       applyTheme();
       if (s.app_lock_enabled && s.app_lock_hash) showAppLock();
-      return Promise.all([loadDates(), loadStickies()]);
+      return Promise.all([loadDates(), loadStickies(), loadTodos()]);
     }).then(function () {
       switchDate(todayStr());
     });
@@ -3033,7 +3771,11 @@
                     showAppLock: showAppLock, hideAppLock: hideAppLock, tryAppUnlock: tryAppUnlock,
                     renderStickyList: renderStickyList, setAppPinFlow: setAppPinFlow,
                     showSettingsIndex: showSettingsIndex, showSettingsGroup: showSettingsGroup,
-                    pruneItemPasswords: pruneItemPasswords, markCurrentLeft: markCurrentLeft };
+                    pruneItemPasswords: pruneItemPasswords, markCurrentLeft: markCurrentLeft,
+                    loadTodos: loadTodos, openTodoPage: openTodoPage, newTodoPage: newTodoPage,
+                    addTodoFromInput: addTodoFromInput, toggleTodoItem: toggleTodoItem,
+                    openTodoRemind: openTodoRemind, submitTodoRemind: submitTodoRemind,
+                    checkTodoReminders: checkTodoReminders, curTodoPage: curTodoPage };
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
