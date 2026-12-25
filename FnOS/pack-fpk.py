@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """纯 Python 打包飞牛 fnOS .fpk（无需 fnpack 工具）。
 
-格式：外层 gzip tar，包含 app.tgz（内部 gzip tar：server/ ui/ config/）、
-cmd/、config/、wizard/、ICON.PNG、ICON_256.PNG、manifest。
+格式：纯 Python 备用打包脚本（位于 FnOS/，目录结构与 build-fpk.py 共用）：
+外层 gzip tar，包含 app.tgz（内部 gzip tar：server/ ui/ config/）、
+cmd/、config/、ICON.PNG、ICON_256.PNG、manifest。
 """
 import os
 import io
@@ -11,7 +12,7 @@ import re
 import tarfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FPK_DIR = os.path.join(HERE, "fpk")
+FPK_DIR = HERE
 ROOT = os.path.dirname(HERE)
 INSTALLER = os.path.join(ROOT, "installer")
 

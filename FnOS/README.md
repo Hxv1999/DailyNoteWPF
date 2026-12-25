@@ -36,7 +36,7 @@
 
 适合已习惯用 Docker 的用户。独立端口模式启用了访问密钥鉴权，未登录无法读取或保存任何笔记。
 
-1. 把整个 `web` 文件夹上传到 NAS，例如 `/vol1/1000/每日速记/`
+1. 把整个 `FnOS` 文件夹上传到 NAS，例如 `/vol1/1000/每日速记/`
 2. 飞牛后台 → **Docker（容器）** → **Compose / 项目** → **新建项目**
 3. 项目名称填 `dailynote`，路径选择上传的 `每日速记` 文件夹，确认部署
 4. 或 SSH 命令行：`cd /vol1/1000/每日速记 && mkdir -p data && docker compose up -d`
@@ -45,18 +45,24 @@
 目录结构：
 
 ```
-每日速记/
+FnOS/
 ├── Dockerfile
 ├── docker-compose.yml
-├── 部署说明.md
+├── README.md
+├── build-fpk.py / pack-fpk.py
+├── manifest、cmd/、config/、app/ui/
 └── app/
-    ├── server.py
-    └── static/
-        ├── index.html
-        ├── style.css
-        ├── app.js
-        └── autonumber.js
+    └── server/
+        ├── server.py
+        └── static/
+            ├── index.html
+            ├── style.css
+            ├── app.js
+            ├── autonumber.js
+            └── crypto.js
 ```
+
+> 同时仓库源码也按 `WPF/`（Windows 桌面端）、`FnOS/`（飞牛端）与 `store-screenshots/`（截图）分目录存放；飞牛端源码全部位于本 `FnOS/` 目录，Docker 构建上下文即此目录。
 
 ---
 

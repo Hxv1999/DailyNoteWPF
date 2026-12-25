@@ -13,11 +13,19 @@ fnpack 下载（无需签名，1.2.x）：
   https://static2.fnnas.com/fnpack/fnpack-1.2.1-windows-amd64
   https://static2.fnnas.com/fnpack/fnpack-1.2.1-linux-amd64
 
+目录结构（与 OTP-Lite 的 FnOS/ 一致）：
+  FnOS/app/server/server.py   飞牛端后端（与 static/ 一起直接打包）
+  FnOS/app/server/static/     前端静态文件
+  FnOS/app/ui/                飞牛桌面入口配置与图标
+  FnOS/cmd/、FnOS/config/     生命周期脚本与权限配置
+  FnOS/manifest               应用元数据（appname / version）
+
 流程：
-  1) 把 web/app 的最新代码同步到 web/fpk/app/server/
-  2) 读取 fpk/manifest 的 appname 与 version
-  3) 调用 fnpack build 生成 <appname>.fpk
-  4) 复制到 installer/每日速记_飞牛版_<version>.fpk
+  1) 从 ../WPF/app_logo.png 同步图标到 FnOS 包目录
+  2) 清理 __pycache__ / *.pyc，统一文本文件为 LF 行尾，校验 PNG 图标头
+  3) 读取 manifest 的 appname 与 version
+  4) 调用 fnpack build 生成 <appname>.fpk
+  5) 复制到 installer/每日速记_飞牛版_<version>.fpk
 """
 import os
 import re
@@ -28,49 +36,21 @@ import argparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-FPK_DIR = os.path.join(HERE, "fpk")
+FPK_DIR = HERE
 INSTALLER = os.path.join(ROOT, "installer")
 
 
-def sync_code():
-    """把 app/server.py 与 app/static/* 同步到 fpk 包内的 server 目录。"""
-    src_server = os.path.join(HERE, "app", "server.py")
-    dst_server = os.path.join(FPK_DIR, "app", "server", "server.py")
-    os.makedirs(os.path.dirname(dst_server), exist_ok=True)
-    shutil.copy2(src_server, dst_server)
-    src_static = os.path.join(HERE, "app", "static")
-    dst_static = os.path.join(FPK_DIR, "app", "server", "static")
-    if os.path.isdir(dst_static):
-        shutil.rmtree(dst_static)
-    shutil.copytree(src_static, dst_static)
+def sync_icons():
+    """从 WPF 与前端静态资源同步应用图标到 FnOS 包目录。"""
+    src_logo = os.path.join(ROOT, "WPF", "app_logo.png")
+    if os.path.isfile(src_logo):
+        shutil.copy2(src_logo, os.path.join(FPK_DIR, "ICON_256.PNG"))
 
-    # 同步统一图标，避免飞牛包仍使用旧图标
-    src_icon_small = os.path.join(HERE, "app", "static", "favicon.png")
-    for dst in (
-        os.path.join(FPK_DIR, "ICON.PNG"),
-        os.path.join(FPK_DIR, "app", "ui", "images", "icon_64.png"),
-    ):
-        if os.path.isfile(src_icon_small):
-            shutil.copy2(src_icon_small, dst)
+    src_icon_small = os.path.join(FPK_DIR, "app", "server", "static", "favicon.png")
+    if os.path.isfile(src_icon_small):
+        shutil.copy2(src_icon_small, os.path.join(FPK_DIR, "ICON.PNG"))
 
-    src_icon_large = os.path.join(ROOT, "app_logo.png")
-    dst_icon_large = os.path.join(FPK_DIR, "ICON_256.PNG")
-    if os.path.isfile(src_icon_large):
-        shutil.copy2(src_icon_large, dst_icon_large)
-
-    dst_icon_128 = os.path.join(FPK_DIR, "app", "ui", "images", "icon_128.png")
-    try:
-        from PIL import Image
-
-        if os.path.isfile(src_icon_large):
-            with Image.open(src_icon_large) as im:
-                resample = getattr(Image, "Resampling", Image).LANCZOS
-                im.convert("RGBA").resize((128, 128), resample).save(dst_icon_128)
-    except ImportError:
-        # 没有 PIL 时保留 fpk 目录中已有的 icon_128.png
-        pass
-
-    print("已同步代码和图标到 fpk/")
+    print("已同步图标到 FnOS/")
 
 
 BINARY_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".fpk", ".pyc", ".gz", ".tgz", ".zip")
@@ -105,7 +85,7 @@ def normalize_package():
                 open(full, "wb").write(data.replace(b"\r\n", b"\n"))
 
     # 桌面入口图标：ui/config 用 images/icon_{0}.png，需要 64/128/256
-    src_logo = os.path.join(ROOT, "app_logo.png")
+    src_logo = os.path.join(ROOT, "WPF", "app_logo.png")
     ui_images = os.path.join(FPK_DIR, "app", "ui", "images")
     os.makedirs(ui_images, exist_ok=True)
     try:
@@ -142,7 +122,7 @@ def read_manifest():
 
 
 def build(fnpack, key=None, cert=None):
-    sync_code()
+    sync_icons()
     normalize_package()
     appname, version = read_manifest()
     key = key or os.environ.get("FNPACK_KEY", "")
@@ -155,7 +135,7 @@ def build(fnpack, key=None, cert=None):
         cmd += ["--key", key, "--cert", cert]
     else:
         cmd += ["--nosign"]
-    # fnpack 产物固定生成在当前工作目录下的 <appname>.fpk；先删旧产物，避免失败时误用旧包
+    # fnpack 产物固定生成在打包目录下的 <appname>.fpk；先删旧产物，避免失败时误用旧包
     built = os.path.join(FPK_DIR, appname + ".fpk")
     if os.path.isfile(built):
         os.remove(built)

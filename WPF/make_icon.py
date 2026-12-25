@@ -78,14 +78,15 @@ def main():
     pen = pen.rotate(45, expand=True, resample=Image.Resampling.BICUBIC)
     img.alpha_composite(pen, (N - pen.width - P(0), N - pen.height - P(0)))
 
-    # 缩小到 256 预览
+    # 缩小到 256 预览（输出到脚本所在目录，不依赖仓库绝对路径）
+    here = os.path.dirname(os.path.abspath(__file__))
     preview = img.resize((256, 256), Image.Resampling.LANCZOS)
-    preview.save('E:/GitHub/DailyNoteWPF/app_icon_preview.png')
+    preview.save(os.path.join(here, 'app_icon_preview.png'))
 
     # 多尺寸 ICO
     sizes = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
     ico = img.resize((256, 256), Image.Resampling.LANCZOS)
-    ico.save('E:/GitHub/DailyNoteWPF/app.ico', format='ICO', sizes=sizes)
+    ico.save(os.path.join(here, 'app.ico'), format='ICO', sizes=sizes)
     print('icon generated: app.ico + app_icon_preview.png')
 
 

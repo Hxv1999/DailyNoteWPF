@@ -1,5 +1,5 @@
 // .hx 真正加密（HXNOTE2）：用飞牛端 24 位访问密钥派生密钥，AES 级强度（HMAC-SHA256 流 + 认证标签）。
-// 与飞牛端 web/app/server.py 的 _hx_encode_v2 / _hx_decode_v2 完全一致：
+// 与飞牛端 FnOS/app/server/server.py 的 _hx_encode_v2 / _hx_decode_v2 完全一致：
 //   salt = SHA256("DailyNote.SyncSalt.2026:" + key)[:16]
 //   master = PBKDF2-HMAC-SHA256(key, salt, iter=120000, 32)
 //   encKey = HMAC-SHA256(master, "DailyNote.Hx.Enc.v2")；macKey = HMAC-SHA256(master, "DailyNote.Hx.Mac.v2")

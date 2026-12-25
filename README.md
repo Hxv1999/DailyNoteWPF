@@ -47,12 +47,12 @@
 
 | 端 | 预览 |
 |---|---|
-| **Windows 桌面端**（速记 / 独立待办 / 便签） | <img src="store_shots/windows_01_main.png" width="280" alt="Windows 桌面端速记"> <img src="store_shots/windows_02_todo.png" width="280" alt="Windows 独立待办"> <img src="store_shots/windows_03_sticky.png" width="280" alt="Windows 便签"> |
-| **飞牛桌面端**（速记 / 日历筛选 / 全文搜索） | <img src="store_shots/desktop_01_notes.png" width="280" alt="飞牛桌面端速记"> <img src="store_shots/desktop_02_calendar.png" width="280" alt="日历筛选"> <img src="store_shots/desktop_03_search.png" width="280" alt="全文搜索"> |
-| **飞牛手机端**（玻璃质感导航 / 便签 / 设置 / 深色） | <img src="store_shots/mobile_01_notes.png" width="140" alt="手机端速记"> <img src="store_shots/mobile_03_stickies.png" width="140" alt="手机端便签"> <img src="store_shots/mobile_05_settings.png" width="140" alt="手机端设置"> <img src="store_shots/mobile_06_dark_notes.png" width="140" alt="手机端深色"> |
-| **平板端**（速记 / 日历 / 便签 / 深色） | <img src="store_shots/tablet_01_notes.png" width="220" alt="平板端速记"> <img src="store_shots/tablet_02_calendar.png" width="220" alt="平板端日历"> <img src="store_shots/tablet_04_stickies.png" width="220" alt="平板端便签"> |
+| **Windows 桌面端**（速记 / 独立待办 / 便签） | <img src="store-screenshots/windows/windows-01-main.png" width="280" alt="Windows 桌面端速记"> <img src="store-screenshots/windows/windows-02-todo.png" width="280" alt="Windows 独立待办"> <img src="store-screenshots/windows/windows-03-sticky.png" width="280" alt="Windows 便签"> |
+| **飞牛桌面端**（速记 / 日历筛选 / 全文搜索） | <img src="store-screenshots/desktop/desktop-01-notes.png" width="280" alt="飞牛桌面端速记"> <img src="store-screenshots/desktop/desktop-02-calendar.png" width="280" alt="日历筛选"> <img src="store-screenshots/desktop/desktop-03-search.png" width="280" alt="全文搜索"> |
+| **飞牛手机端**（玻璃质感导航 / 便签 / 设置 / 深色） | <img src="store-screenshots/mobile/mobile-01-notes.png" width="140" alt="手机端速记"> <img src="store-screenshots/mobile/mobile-03-stickies.png" width="140" alt="手机端便签"> <img src="store-screenshots/mobile/mobile-05-settings.png" width="140" alt="手机端设置"> <img src="store-screenshots/mobile/mobile-06-dark-notes.png" width="140" alt="手机端深色"> |
+| **平板端**（速记 / 日历 / 便签 / 深色） | <img src="store-screenshots/tablet/tablet-01-notes.png" width="220" alt="平板端速记"> <img src="store-screenshots/tablet/tablet-02-calendar.png" width="220" alt="平板端日历"> <img src="store-screenshots/tablet/tablet-04-stickies.png" width="220" alt="平板端便签"> |
 
-完整截图见 [`store_shots/`](store_shots)：Windows 桌面端 3 张、飞牛桌面端 5 张、手机端 7 张、平板端 5 张（含便签编辑、深色模式等）。
+完整截图见 [`store-screenshots/`](store-screenshots)：Windows 桌面端 3 张、飞牛桌面端 5 张、手机端 7 张、平板端 5 张（含便签编辑、深色模式等）。
 
 ## 下载与安装
 
@@ -84,7 +84,7 @@ Release 中的 `DailyNoteWPF-fnos-Docker-v<版本>.zip` 是 Docker 部署包，�
 2. 飞牛后台 → Docker → Compose → 新建项目，选择该文件夹，部署。
 3. 浏览器访问 `http://NAS的IP:8765`，首次打开输入数据目录生成的 `access_token.txt` 访问密钥（也可在 `docker-compose.yml` 中用 `NOTE_ACCESS_TOKEN` 预设）。独立端口模式已启用访问密钥 + HttpOnly Cookie 鉴权，未登录无法读写笔记。
 
-详见 `web/部署说明.md`。飞牛版数据以 `.hx` 加密保存在 NAS 本地，与桌面版格式一致。每个飞牛账号使用独立的默认存放区（固定不可修改）；在飞牛设置 → 数据里选择「共享同步文件夹」后，飞牛端会在所选文件夹内以 `<用户名>_<原文件名>.hx` 命名（如 `用户名_2026-12-24.hx`、`用户名_stickies.hx`）自动双向同步，Windows 端在设置里把数据目录指向该共享文件夹并填写本账号的 24 位「访问密钥」（点「验证密钥」自动识别同步账号 / 创建人）即可：只读写该前缀且密钥指纹、创建人都一致的内容；文件以访问密钥加密（HXNOTE2），密钥不一致无法解密、不显示、不写入。
+详见 [`FnOS/README.md`](FnOS/README.md)。飞牛版数据以 `.hx` 加密保存在 NAS 本地，与桌面版格式一致。每个飞牛账号使用独立的默认存放区（固定不可修改）；在飞牛设置 → 数据里选择「共享同步文件夹」后，飞牛端会在所选文件夹内以 `<用户名>_<原文件名>.hx` 命名（如 `用户名_2026-12-24.hx`、`用户名_stickies.hx`）自动双向同步，Windows 端在设置里把数据目录指向该共享文件夹并填写本账号的 24 位「访问密钥」（点「验证密钥」自动识别同步账号 / 创建人）即可：只读写该前缀且密钥指纹、创建人都一致的内容；文件以访问密钥加密（HXNOTE2），密钥不一致无法解密、不显示、不写入。
 
 ## 快速上手
 
@@ -100,16 +100,45 @@ Release 中的 `DailyNoteWPF-fnos-Docker-v<版本>.zip` 是 Docker 部署包，�
 10. 点工具栏 🎵 选择音频文件，或直接把音频文件拖进编辑区插入音频条；点 🔒 可给当前速记或便签单独加密。
 11. 点标题栏 `v1.0.11` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 安全配置应用锁，设置 → 存储导出 / 导入备份，设置 → 编号维护规则。（飞牛版标题栏版本同为 v1.0.11）
 
-完整说明见 [使用说明.txt](使用说明.txt)。
+完整说明见 [使用说明.txt](WPF/使用说明.txt)。
+
+## 项目结构
+
+```
+DailyNoteWPF/
+├── WPF/                 Windows 桌面端源码（WPF / .NET 10）
+├── FnOS/                飞牛 fnOS 原生端与 Docker 版源码（后端、前端、fpk 打包、部署说明）
+├── store-screenshots/   商店与文档截图（windows / desktop / mobile / tablet）
+├── app.ico              仓库图标
+└── README.md
+```
+
+| 路径 | 说明 |
+|------|------|
+| `WPF/MainWindow.xaml / .cs` | 主窗口、富文本编辑、每日文件、便签、独立待办、自动保存、托盘 |
+| `WPF/TodoReminderDialog.xaml / .cs` | 待办到点提醒弹窗 |
+| `WPF/RichText.cs` | 富文本辅助：图片粘贴、超链接、编号前缀替换、XamlPackage 读写 |
+| `WPF/SettingsWindow.xaml / .cs` | 分类设置界面（外观/存储/编号/关于） |
+| `WPF/AutoNumber.cs` | Word 式多规则编号引擎（含继续/重开编号） |
+| `WPF/Theme.cs` / `WPF/Ui.cs` | 深浅主题与 Win11 原生亚克力 |
+| `WPF/Store.cs` | 配置读写与每日文件管理 |
+| `WPF/UpdateService.cs` | GitHub Releases 更新检查 |
+| `WPF/ConfirmWindow.xaml / .cs` | 与主界面同风格的确认框 |
+| `WPF/setup.iss` | Inno Setup 安装包脚本（输出到 `installer/`） |
+| `FnOS/app/server/server.py` | 飞牛端后端（统一网关鉴权、账号隔离、加密与同步） |
+| `FnOS/app/server/static/` | 飞牛端前端页面与资源 |
+| `FnOS/app/ui/`、`FnOS/cmd/`、`FnOS/config/`、`FnOS/manifest` | 飞牛 fnOS 应用入口、生命周期脚本、权限与元数据 |
+| `FnOS/build-fpk.py` / `FnOS/pack-fpk.py` | `.fpk` 打包脚本（fnpack / 纯 Python 备用） |
+| `FnOS/Dockerfile` / `FnOS/docker-compose.yml` | Docker / Compose 部署文件 |
+| `FnOS/README.md` | 飞牛 NAS 部署说明 |
 
 ## 从源码构建
 
-需要 .NET 10 SDK 与 Windows 11。
+Windows 端源码位于 [`WPF/`](WPF/)，需要 .NET 10 SDK 与 Windows 11：
 
-```bash
-# 克隆
+```bat
 git clone https://github.com/Hxv1999/DailyNoteWPF.git
-cd DailyNoteWPF
+cd DailyNoteWPF\WPF
 
 # 常规构建（框架依赖，需本机有 .NET 10）
 dotnet build -c Release
@@ -119,28 +148,15 @@ dotnet publish -c Release -r win-x64 --self-contained true ^
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
   -p:EnableCompressionInSingleFile=true -p:DebugType=None -o publish_v104
 
-# 制作安装包（需安装 Inno Setup 6，编译 setup.iss）
+# 制作安装包（需安装 Inno Setup 6，编译 setup.iss；输出到仓库根目录 installer/）
 ISCC.exe setup.iss
 ```
+
+飞牛端源码位于 [`FnOS/`](FnOS/)，`.fpk` 打包执行 `python FnOS/build-fpk.py`（产物输出到仓库根目录 `installer/`），Docker 与手动部署见 [`FnOS/README.md`](FnOS/README.md)。
 
 ## 数据文件
 
 程序目录下按天生成 `yyyy-MM-dd.hx`（统一格式 .hx：HXNOTE2 用访问密钥派生的密钥真正加密，文件内只有密文和明文头元数据；未配置密钥时兼容旧版 HXNOTE1 固定 XOR 编码；Windows 与飞牛 Web 共用同一文件，直接打开看不到明文）；便签保存为 `stickies.hx`，独立待办保存为 `todos.hx`，均按创建人前缀命名并随共享文件夹双向同步。升级前已有的 `.txt` / `.json` / `.rich.xamlpkg` 会在下次保存时自动改名为 `.hxbak` 备份，内容仍可读。`.caret.json` 记录光标位置；`settings.json` 保存全部配置（外观、透明度、规则启用状态等）。可在设置的「存储」页自定义数据文件夹，并填写飞牛端显示的 24 位「访问密钥」以启用创建人与密钥隔离（密钥不一致无法解密、不识别、不加载）。未迁移的旧版纯文本笔记仍自动兼容。
-
-## 项目结构
-
-| 文件 | 说明 |
-|------|------|
-| `MainWindow.xaml / .cs` | 主窗口、富文本编辑、每日文件、便签、独立待办、自动保存、托盘 |
-| `TodoReminderDialog.xaml / .cs` | 待办到点提醒弹窗 |
-| `RichText.cs` | 富文本辅助：图片粘贴、超链接、编号前缀替换、XamlPackage 读写 |
-| `SettingsWindow.xaml / .cs` | 分类设置界面（外观/存储/编号/关于） |
-| `AutoNumber.cs` | Word 式多规则编号引擎（含继续/重开编号） |
-| `Theme.cs` / `Ui.cs` | 深浅主题与 Win11 原生亚克力 |
-| `Store.cs` | 配置读写与每日文件管理 |
-| `UpdateService.cs` | GitHub Releases 更新检查 |
-| `ConfirmWindow.xaml / .cs` | 与主界面同风格的确认框 |
-| `setup.iss` | Inno Setup 安装包脚本 |
 
 ## 作者与反馈
 

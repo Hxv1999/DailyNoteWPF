@@ -6,7 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
     NOTE_PORT=8765
 
 WORKDIR /app
-COPY app/ /app/
+COPY app/server/ /app/
 
 # 数据卷：笔记 JSON 与 settings.json 持久化到 NAS
 VOLUME ["/data"]
