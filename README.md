@@ -47,12 +47,12 @@
 
 | 端 | 预览 |
 |---|---|
-| **Windows 桌面端**（速记 / 独立待办 / 便签） | <img src="store-screenshots/windows/windows-01-main.png" width="280" alt="Windows 桌面端速记"> <img src="store-screenshots/windows/windows-02-todo.png" width="280" alt="Windows 独立待办"> <img src="store-screenshots/windows/windows-03-sticky.png" width="280" alt="Windows 便签"> |
-| **飞牛桌面端**（速记 / 日历筛选 / 全文搜索） | <img src="store-screenshots/desktop/desktop-01-notes.png" width="280" alt="飞牛桌面端速记"> <img src="store-screenshots/desktop/desktop-02-calendar.png" width="280" alt="日历筛选"> <img src="store-screenshots/desktop/desktop-03-search.png" width="280" alt="全文搜索"> |
-| **飞牛手机端**（玻璃质感导航 / 便签 / 设置 / 深色） | <img src="store-screenshots/mobile/mobile-01-notes.png" width="140" alt="手机端速记"> <img src="store-screenshots/mobile/mobile-03-stickies.png" width="140" alt="手机端便签"> <img src="store-screenshots/mobile/mobile-05-settings.png" width="140" alt="手机端设置"> <img src="store-screenshots/mobile/mobile-06-dark-notes.png" width="140" alt="手机端深色"> |
-| **平板端**（速记 / 日历 / 便签 / 深色） | <img src="store-screenshots/tablet/tablet-01-notes.png" width="220" alt="平板端速记"> <img src="store-screenshots/tablet/tablet-02-calendar.png" width="220" alt="平板端日历"> <img src="store-screenshots/tablet/tablet-04-stickies.png" width="220" alt="平板端便签"> |
+| **Windows 桌面端**（速记 / 独立待办 / 便签 / 透明模式浅色·深色） | <img src="store-screenshots/windows/windows-01-main.png" width="170" alt="Windows 桌面端速记"> <img src="store-screenshots/windows/windows-02-todo.png" width="170" alt="Windows 独立待办"> <img src="store-screenshots/windows/windows-03-sticky.png" width="170" alt="Windows 便签"> <img src="store-screenshots/windows/windows-04-transparent.png" width="170" alt="Windows 透明模式浅色"> <img src="store-screenshots/windows/windows-05-transparent-dark.png" width="170" alt="Windows 透明模式深色"> |
+| **飞牛桌面端**（速记 / 全文搜索 / 深色模式） | <img src="store-screenshots/desktop/desktop-01-notes.png" width="280" alt="飞牛桌面端速记"> <img src="store-screenshots/desktop/desktop-02-search.png" width="280" alt="全文搜索"> <img src="store-screenshots/desktop/desktop-04-dark.png" width="280" alt="飞牛桌面端深色模式"> |
+| **飞牛手机端**（玻璃质感导航 / 便签 / 待办 / 深色） | <img src="store-screenshots/mobile/mobile-01-notes.png" width="140" alt="手机端速记"> <img src="store-screenshots/mobile/mobile-02-stickies.png" width="140" alt="手机端便签"> <img src="store-screenshots/mobile/mobile-03-todo.png" width="140" alt="手机端待办"> <img src="store-screenshots/mobile/mobile-06-dark.png" width="140" alt="手机端深色"> |
+| **平板端**（速记 / 待办 / 深色 / 意见反馈） | <img src="store-screenshots/tablet/tablet-01-notes.png" width="220" alt="平板端速记"> <img src="store-screenshots/tablet/tablet-05-todo.png" width="220" alt="平板端待办"> <img src="store-screenshots/tablet/tablet-04-dark.png" width="220" alt="平板端深色"> <img src="store-screenshots/tablet/tablet-08-feedback.png" width="220" alt="平板端意见反馈"> |
 
-完整截图见 [`store-screenshots/`](store-screenshots)：Windows 桌面端 3 张、飞牛桌面端 5 张、手机端 7 张、平板端 5 张（含便签编辑、深色模式等）。
+完整截图见 [`store-screenshots/`](store-screenshots)：Windows 桌面端 5 张（含透明模式浅色 / 深色）、飞牛桌面端 8 张、手机端 8 张、平板端 8 张，另有 `store-screenshots/promo/` 下桌面 / 手机 / 平板各 8 张宣传效果图（共 24 张）。
 
 ## 下载与安装
 
