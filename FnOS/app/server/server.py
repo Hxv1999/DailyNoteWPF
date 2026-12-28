@@ -43,7 +43,9 @@ import time
 import copy
 from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import urlparse, parse_qs, urlencode
+import urllib.request
+import urllib.error
 
 # ROOT_DIR 是配置根目录（settings.json 固定放这里，切换数据目录不会丢设置）
 ROOT_DIR = os.environ.get("NOTE_DATA_DIR", "/data")
@@ -74,10 +76,20 @@ def current_user_name():
     return getattr(_ctx, "user_name", "") or ""
 
 
+# 测试包（-cs）在打包时把这里改成 "-CS"：创建人标识变为 <飞牛账号>-CS（如 HOUXU-CS），
+# 共享目录里的文件名前缀变成 HOUXU-CS_<日期>.hx，与正式包同账号的 HOUXU_<日期>.hx 区分开，
+# 避免测试飞牛与正式飞牛绑定同一飞牛账号、共用同一共享目录时同名文件互相覆盖冲突。
+APP_CREATOR_SUFFIX = ""
+APP_VERSION = "1.0.12"
+FEEDBACK_DEFAULT_REPO = "Hxv1999/DailyNoteWPF"
+FEEDBACK_TYPES = {"bug": "问题反馈", "feature": "功能建议", "other": "其他"}
+
+
 def current_creator():
     """当前账号的创建人标识（写进 .hx 的 creator 字段，用于多账号共享文件夹隔离）。"""
     if GATEWAY_MODE:
-        return current_user_name() or current_user() or "local"
+        base = current_user_name() or current_user() or "local"
+        return base + APP_CREATOR_SUFFIX
     return "local"
 
 
@@ -406,7 +418,16 @@ def _owner_of(obj):
 
 def _owner_ok(owner, me):
     # 旧文件没有 creator：视为首个访问账号的旧数据，读取时补写创建人。
-    return (not owner) or owner.lower() == (me or "").lower()
+    if not owner:
+        return True
+    o = owner.strip().lower()
+    m = (me or "").strip().lower()
+    if o == m:
+        return True
+    # 测试包（creator 带 -CS 后缀）兼容升级前本账号写入的无后缀文件（如 HOUXU -> HOUXU-CS）。
+    # 只在当前标识带后缀时生效，正式包不会把带后缀的测试文件当作自己的。
+    suf = APP_CREATOR_SUFFIX.lower()
+    return bool(suf) and m == o + suf
 
 
 def _stamp_meta(obj, me):
@@ -1425,6 +1446,167 @@ def load_settings():
     return copy.deepcopy(merged)
 
 
+# ---------- 意见反馈（免登录提交到 GitHub Issues） ----------
+def _feedback_cfg_from_json(path, cfg):
+    try:
+        if not path or not os.path.isfile(path):
+            return
+        data = read_json(path, {})
+        if not isinstance(data, dict):
+            return
+        if not cfg.get("endpoint"):
+            for key in ("endpoint", "feedbackEndpoint", "feedback_endpoint"):
+                v = data.get(key)
+                if isinstance(v, str) and v.strip():
+                    cfg["endpoint"] = v.strip()
+                    break
+        if not cfg.get("token"):
+            for key in ("token", "feedbackToken", "feedback_token"):
+                v = data.get(key)
+                if isinstance(v, str) and v.strip():
+                    cfg["token"] = v.strip()
+                    break
+        if not cfg.get("repo"):
+            for key in ("repo", "feedbackRepo", "feedback_repo"):
+                v = data.get(key)
+                if isinstance(v, str) and v.strip():
+                    cfg["repo"] = v.strip()
+                    break
+    except Exception:
+        pass
+
+
+def feedback_config():
+    """反馈通道配置：环境变量 > 数据目录 feedback.json > 程序目录 feedback.json。"""
+    cfg = {
+        "endpoint": (os.environ.get("DN_FEEDBACK_ENDPOINT") or "").strip(),
+        "token": (os.environ.get("DN_FEEDBACK_TOKEN") or "").strip(),
+        "repo": (os.environ.get("DN_FEEDBACK_REPO") or "").strip(),
+    }
+    _feedback_cfg_from_json(os.path.join(ROOT_DIR, "feedback.json"), cfg)
+    _feedback_cfg_from_json(os.path.join(os.path.dirname(os.path.abspath(__file__)), "feedback.json"), cfg)
+    if not cfg.get("repo"):
+        cfg["repo"] = FEEDBACK_DEFAULT_REPO
+    return cfg
+
+
+def _fb_clean(v, max_len):
+    if not isinstance(v, str):
+        return ""
+    return v.replace("\r\n", "\n").replace("\x00", "").strip()[:max_len]
+
+
+def feedback_full_title(kind, title, desc):
+    t = _fb_clean(title, 80)
+    if not t:
+        first = _fb_clean(desc, 2000).split("\n")[0].strip()
+        t = (first[:24] + "…") if len(first) > 24 else first
+    if not t:
+        t = "未填写标题"
+    return ("[%s] %s" % (FEEDBACK_TYPES.get(kind, "其他"), t))[:120]
+
+
+def feedback_body(kind, desc, contact, meta):
+    lines = ["### 反馈类型", FEEDBACK_TYPES.get(kind, "其他"), "", "### 详细描述", desc, ""]
+    if contact:
+        lines += ["### 联系方式", contact, ""]
+    if meta:
+        lines += ["### 环境信息", "```", meta, "```", ""]
+    lines += ["---", "*通过「每日速记」飞牛端内置反馈窗口提交*"]
+    return "\n".join(lines)
+
+
+def _feedback_via_endpoint(url, payload):
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "DailyNote-FnOS-Feedback/1.0"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=18) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+        try:
+            data = json.loads(raw)
+        except Exception:
+            data = None
+        if isinstance(data, dict) and data.get("ok"):
+            return {"ok": True, "issue_url": data.get("issue_url", ""), "issue_number": data.get("issue_number", 0), "mode": "endpoint"}
+        msg = ""
+        if isinstance(data, dict):
+            msg = str(data.get("message") or data.get("error") or "")
+        return {"ok": False, "error": msg or "反馈服务返回异常", "mode": "endpoint"}
+    except urllib.error.HTTPError as e:
+        msg = ""
+        try:
+            d = json.loads(e.read().decode("utf-8", "replace"))
+            if isinstance(d, dict):
+                msg = str(d.get("message") or d.get("error") or "")
+        except Exception:
+            pass
+        return {"ok": False, "error": msg or ("反馈服务返回 HTTP %d" % e.code), "mode": "endpoint"}
+    except Exception as e:
+        return {"ok": False, "error": "无法连接反馈服务：%s" % e, "mode": "endpoint"}
+
+
+def _feedback_via_github(repo, token, title, body):
+    url = "https://api.github.com/repos/%s/issues" % repo
+    data = json.dumps({"title": title, "body": body}, ensure_ascii=False).encode("utf-8")
+    try:
+        req = urllib.request.Request(url, data=data, method="POST", headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "User-Agent": "DailyNote-FnOS-Feedback/1.0",
+            "X-GitHub-Api-Version": "2022-11-28",
+        })
+        with urllib.request.urlopen(req, timeout=18) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+        j = json.loads(raw)
+        return {"ok": True, "issue_url": j.get("html_url", ""), "issue_number": j.get("number", 0), "mode": "token"}
+    except urllib.error.HTTPError as e:
+        msg = ""
+        try:
+            d = json.loads(e.read().decode("utf-8", "replace"))
+            if isinstance(d, dict):
+                msg = str(d.get("message") or "")
+        except Exception:
+            pass
+        friendly = {
+            401: "GitHub 令牌无效或已过期",
+            403: "GitHub 令牌权限不足或触发限流",
+            404: "找不到仓库或令牌无权访问该仓库",
+            422: "GitHub 拒绝了反馈内容",
+        }.get(e.code, "GitHub 返回 HTTP %d" % e.code)
+        if msg:
+            friendly += "（%s）" % msg
+        return {"ok": False, "error": friendly, "mode": "token"}
+    except Exception as e:
+        return {"ok": False, "error": "无法连接 GitHub：%s" % e, "mode": "token"}
+
+
+def submit_feedback(payload):
+    cfg = feedback_config()
+    if not isinstance(payload, dict):
+        payload = {}
+    kind = payload.get("type") if payload.get("type") in FEEDBACK_TYPES else "other"
+    desc = _fb_clean(payload.get("description"), 2000)
+    if len(desc) < 2:
+        return {"ok": False, "error": "请先填写详细描述（至少 2 个字）"}
+    title = _fb_clean(payload.get("title"), 80)
+    contact = _fb_clean(payload.get("contact"), 100)
+    meta = _fb_clean(payload.get("meta"), 600)
+    full_title = feedback_full_title(kind, title, desc)
+    body = feedback_body(kind, desc, contact, meta)
+    if cfg.get("endpoint"):
+        return _feedback_via_endpoint(cfg["endpoint"], {
+            "type": kind, "title": title, "description": desc, "contact": contact, "meta": meta, "website": "",
+        })
+    if cfg.get("token"):
+        return _feedback_via_github(cfg["repo"], cfg["token"], full_title, body)
+    return {"ok": False, "fallback": True, "error": "not_configured"}
+
+
 def list_keys(include_empty_hx=True):
     """列出全部笔记键（yyyy-MM-dd 或 yyyy-MM-dd-N），同一天按序号倒序。
 
@@ -1720,11 +1902,19 @@ class Handler(BaseHTTPRequestHandler):
         _ctx.user_name = self._gateway_uname() if GATEWAY_MODE else ""
         if not self._authorized(path):
             return self._deny(path)
-        if path.startswith("/api/") and path not in ("/api/health", "/api/settings", "/api/data-dir", "/api/access-key"):
+        if path.startswith("/api/") and path not in ("/api/health", "/api/settings", "/api/data-dir", "/api/access-key", "/api/feedback"):
             sync_share_safe()
 
         if path == "/api/health":
-            return self._send(200, {"ok": True, "version": "1.0.11"})
+            return self._send(200, {"ok": True, "version": APP_VERSION})
+
+        if path == "/api/feedback":
+            cfg = feedback_config()
+            return self._send(200, {
+                "direct": bool(cfg.get("endpoint") or cfg.get("token")),
+                "repo": cfg.get("repo") or FEEDBACK_DEFAULT_REPO,
+                "version": APP_VERSION,
+            })
 
         if path == "/api/access-key":
             me = current_creator()
@@ -1966,6 +2156,9 @@ class Handler(BaseHTTPRequestHandler):
                 updated = write_todos(body)
             sync_share_safe(force=True)
             return self._send(200, {"ok": True, "updated": updated})
+
+        if path == "/api/feedback":
+            return self._send(200, submit_feedback(body))
 
         if path == "/api/settings":
             if not isinstance(body, dict):

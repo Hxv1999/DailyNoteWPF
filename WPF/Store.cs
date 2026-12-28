@@ -43,6 +43,8 @@ namespace DailyNote
             public double window_width { get; set; } = 520;
             public double window_height { get; set; } = 600;
             public bool window_maximized { get; set; }
+            // 窗口是否置顶（记忆用户上次选择，取消置顶后重启不再恢复置顶）
+            public bool window_pinned { get; set; } = true;
             // 多套自定义编号规则 + 当前启用的索引
             public List<NumberRule> number_rules { get; set; } = NumberRule.DefaultRules();
             public int active_rule { get; set; } = 0;
@@ -933,27 +935,37 @@ namespace DailyNote
             return result;
         }
 
+        public static string LastWriteError = "";
+
         /// <summary>首次使用时把旧版 data.txt 的内容迁移到当天文件。</summary>
-        public static void EnsureTodayFile(Settings s, string path)
+        public static bool EnsureTodayFile(Settings s, string path)
         {
+            LastWriteError = "";
             try
             {
-                if (!File.Exists(path))
+                string hx = HxPathFor(path);
+                // .hx 是统一格式；已存在就直接使用
+                if (HxDecode(hx) != null) return true;
+                // 兼容旧版已有内容的 .txt，不覆盖
+                if (File.Exists(path) && !string.IsNullOrWhiteSpace(LoadText(path))) return true;
+                // 兼容尚未迁移的旧版：Web 只写 .json 时不要创建空文件覆盖它。
+                string json = JsonPathFor(path);
+                if (File.Exists(json) && !string.IsNullOrWhiteSpace(ReadJsonText(json)))
+                    return true;
+                string legacy = Path.Combine(Dir, "data.txt");
+                if (string.IsNullOrWhiteSpace(s?.data_folder) && File.Exists(legacy))
                 {
-                    // .hx 是统一格式；存在就不再创建空 .txt（避免日期列表误判为空）。
-                    if (HxDecode(HxPathFor(path)) != null) return;
-                    // 兼容尚未迁移的旧版：Web 只写 .json 时不要创建空 .txt 覆盖它。
-                    string json = JsonPathFor(path);
-                    if (File.Exists(json) && !string.IsNullOrWhiteSpace(ReadJsonText(json)))
-                        return;
-                    string legacy = Path.Combine(Dir, "data.txt");
-                    if (string.IsNullOrWhiteSpace(s?.data_folder) && File.Exists(legacy))
-                        File.Copy(legacy, path, false);
-                    else
-                        File.WriteAllText(path, "", new UTF8Encoding(false));
+                    File.Copy(legacy, path, false);
+                    return true;
                 }
+                // 直接创建空的 .hx（而不是空 .txt），这样当天的新速记会立即出现在侧栏列表并参与双端同步
+                string dir = Path.GetDirectoryName(hx);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                if (!File.Exists(hx))
+                    File.WriteAllText(hx, HxEncode("", "", NextUpdated(), "", CreatorFor(s), s), new UTF8Encoding(false));
+                return true;
             }
-            catch { }
+            catch (Exception ex) { LastWriteError = ex.Message; return false; }
         }
 
         public static Settings Load()
@@ -1005,6 +1017,9 @@ namespace DailyNote
                     if (r.TryGetProperty("window_maximized", out var wx) &&
                         (wx.ValueKind == JsonValueKind.True || wx.ValueKind == JsonValueKind.False))
                         s.window_maximized = wx.GetBoolean();
+                    if (r.TryGetProperty("window_pinned", out var wp) &&
+                        (wp.ValueKind == JsonValueKind.True || wp.ValueKind == JsonValueKind.False))
+                        s.window_pinned = wp.GetBoolean();
                     // 新格式：多套规则 number_rules + active_rule
                     if (r.TryGetProperty("number_rules", out var nrs) && nrs.ValueKind == JsonValueKind.Array)
                     {
@@ -1202,6 +1217,7 @@ namespace DailyNote
         public static void SaveDocument(string txtPath, FlowDocument doc)
         {
             if (doc == null) return;
+            LastWriteError = "";
             try
             {
                 string text = RichText.GetText(doc);
@@ -1215,7 +1231,7 @@ namespace DailyNote
                     HxEncode(html, text, NextUpdated(PeekHxUpdated(HxPathFor(txtPath))), richB64, CreatorFor(null)), new UTF8Encoding(false));
                 BackupLegacy(txtPath);
             }
-            catch { }
+            catch (Exception ex) { LastWriteError = ex.Message; }
         }
 
         /// <summary>笔记锁状态：是否单独加密 + 密文 + updated。</summary>
@@ -1244,6 +1260,7 @@ namespace DailyNote
         /// <summary>保存单独加密的笔记：正文只存客户端密文，与飞牛 Web 端 write_locked_note 格式一致。</summary>
         public static void SaveLockedDocument(string txtPath, string cipher)
         {
+            LastWriteError = "";
             try
             {
                 string updated = NextUpdated(PeekHxUpdated(HxPathFor(txtPath)));
@@ -1262,7 +1279,7 @@ namespace DailyNote
                     new UTF8Encoding(false));
                 BackupLegacy(txtPath);
             }
-            catch { }
+            catch (Exception ex) { LastWriteError = ex.Message; }
         }
 
         // ===== 便签：多个命名便签，独立于每日速记，两端共用 stickies.hx 整体同步 =====

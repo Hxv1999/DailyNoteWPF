@@ -4,10 +4,14 @@
 构建飞牛 fnOS 原生应用包（.fpk）。
 
 用法：
-  python build-fpk.py                      # 用默认版本的 fnpack 打包
+  python build-fpk.py                      # 用默认版本的 fnpack 打包（未签名测试包，包名自动加 -cs）
   python build-fpk.py --fnpack <路径>       # 指定 fnpack 可执行文件
-  python build-fpk.py --key <私钥> --cert <证书>   # 用飞牛开发者证书签名（fnpack 1.3.x）
+  python build-fpk.py --key <私钥> --cert <证书>   # 用飞牛开发者证书签名（正式包，保持原包名）
   也可用环境变量 FNPACK_KEY / FNPACK_CERT 指定签名凭据
+
+说明：所有未签名测试包都会在临时副本中把应用包名改为 `<appname>-cs`
+（同步修改 manifest、desktop_applaunchname、ui/config 入口键、网关前缀、cmd 脚本与
+server.py 默认网关前缀），避免与飞牛商店正式包同包名冲突；仓库源文件仍保持正式包名。
 
 fnpack 下载（无需签名，1.2.x）：
   https://static2.fnnas.com/fnpack/fnpack-1.2.1-windows-amd64
@@ -30,14 +34,17 @@ fnpack 下载（无需签名，1.2.x）：
 import os
 import re
 import sys
+import json
 import shutil
 import subprocess
+import tempfile
 import argparse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 FPK_DIR = HERE
 INSTALLER = os.path.join(ROOT, "installer")
+TEST_APPNAME_SUFFIX = "-cs"  # 飞牛测试包统一包名后缀（避免与商店正式包冲突）
 
 
 def sync_icons():
@@ -121,7 +128,104 @@ def read_manifest():
     return appname, version
 
 
-def build(fnpack, key=None, cert=None):
+def _ignore_for_staging(_dir, names):
+    ignored = []
+    for n in names:
+        if n.endswith(".fpk") or n == "__pycache__" or n.endswith(".pyc"):
+            ignored.append(n)
+    return ignored
+
+
+def make_test_staging(appname):
+    """为未签名测试包创建临时副本，并把应用包名统一改为 <appname>-cs。
+
+    需要同步修改的位置（参考 fnos-fpk-rename-appname 经验）：
+      1. manifest: appname / desktop_applaunchname
+      2. app/ui/config: .url 入口键、gatewayPrefix、url
+      3. cmd/main 与 cmd/apply_open_mode: 网关前缀、/var/apps/<appname> 默认路径与入口键
+      4. app/server/server.py: GATEWAY_PREFIX 默认值与注释
+    源仓库文件保持不变，正式签名包仍使用原包名。
+    """
+    test_app = appname + TEST_APPNAME_SUFFIX
+    staging = tempfile.mkdtemp(prefix="dailynote-test-fpk-")
+    shutil.copytree(FPK_DIR, staging, dirs_exist_ok=True, ignore=_ignore_for_staging)
+
+    # 1) manifest
+    p = os.path.join(staging, "manifest")
+    with open(p, "r", encoding="utf-8") as f:
+        s = f.read()
+    s = re.sub(r"(?m)^appname\s*=.*$", "appname=" + test_app, s, count=1)
+    s = re.sub(r"(?m)^desktop_applaunchname\s*=.*$",
+               "desktop_applaunchname=" + test_app + ".Application", s, count=1)
+    s = re.sub(r"(?m)^display_name\s*=.*$", "display_name=每日速记-CS", s, count=1)
+    s = s.replace("desc=每日速记", "desc=每日速记-CS", 1)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(s)
+
+    # 2) app/ui/config
+    p = os.path.join(staging, "app", "ui", "config")
+    with open(p, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    old_key = appname + ".Application"
+    new_key = test_app + ".Application"
+    urls = cfg.get(".url", {})
+    new_urls = {}
+    for k, v in urls.items():
+        if k == old_key:
+            k = new_key
+        if isinstance(v, dict):
+            if v.get("title") == "每日速记":
+                v["title"] = "每日速记-CS"
+            if isinstance(v.get("desc"), str) and v["desc"].startswith("每日速记"):
+                v["desc"] = v["desc"].replace("每日速记", "每日速记-CS", 1)
+            for field in ("gatewayPrefix", "url"):
+                if isinstance(v.get(field), str):
+                    v[field] = v[field].replace("/app/" + appname, "/app/" + test_app)
+        new_urls[k] = v
+    cfg[".url"] = new_urls
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    # 2.1) 页面标题与顶部品牌名同步显示为测试名称，避免与正式版混淆
+    p = os.path.join(staging, "app", "server", "static", "index.html")
+    if os.path.isfile(p):
+        with open(p, "r", encoding="utf-8") as f:
+            s = f.read()
+        s = s.replace('content="每日速记"', 'content="每日速记-CS"')
+        s = s.replace('<title>每日速记</title>', '<title>每日速记-CS</title>')
+        s = s.replace('alt="每日速记"', 'alt="每日速记-CS"')
+        s = s.replace('<span class="title">每日速记</span>', '<span class="title">每日速记-CS</span>')
+        s = s.replace('<h3>每日速记 Web 版</h3>', '<h3>每日速记-CS Web 版</h3>')
+        s = s.replace('<h2>每日速记</h2>', '<h2>每日速记-CS</h2>')
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(s)
+
+    # 3) cmd/main 与 cmd/apply_open_mode（仅这两个脚本含包名/网关前缀）
+    for rel in (os.path.join("cmd", "main"), os.path.join("cmd", "apply_open_mode")):
+        p = os.path.join(staging, rel)
+        with open(p, "r", encoding="utf-8") as f:
+            s = f.read()
+        s = s.replace(appname, test_app)
+        with open(p, "w", encoding="utf-8", newline="\n") as f:
+            f.write(s)
+        try:
+            os.chmod(p, 0o755)
+        except OSError:
+            pass
+    # 4) server.py 仅替换网关前缀 /app/<appname> 与测试包创建人后缀（不能碰 dailynote-backup 等数据格式标识）
+    p = os.path.join(staging, "app", "server", "server.py")
+    with open(p, "r", encoding="utf-8") as f:
+        s = f.read()
+    s = s.replace("/app/" + appname, "/app/" + test_app)
+    # 测试包创建人标识加 -CS 后缀（HOUXU -> HOUXU-CS），共享文件名前缀区分，避免与正式包同账号冲突
+    s = s.replace('APP_CREATOR_SUFFIX = ""', 'APP_CREATOR_SUFFIX = "-CS"', 1)
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
+        f.write(s)
+    return staging, test_app
+
+
+def build(fnpack, key=None, cert=None, official_unsigned=False):
     sync_icons()
     normalize_package()
     appname, version = read_manifest()
@@ -129,30 +233,50 @@ def build(fnpack, key=None, cert=None):
     cert = cert or os.environ.get("FNPACK_CERT", "")
     if bool(key) != bool(cert):
         raise RuntimeError("签名需要同时提供私钥和证书（--key 与 --cert）")
-    print("打包 %s v%s ...%s" % (appname, version, "（开发者证书签名）" if key else "（未签名）"))
-    cmd = [fnpack, "build", "--directory", FPK_DIR]
-    if key:
-        cmd += ["--key", key, "--cert", cert]
+    is_test = (not key) and (not official_unsigned)
+    staging = None
+    if is_test:
+        staging, build_appname = make_test_staging(appname)
+        build_dir = staging
+        out_name = "每日速记_飞牛版_v%s%s.fpk" % (version, TEST_APPNAME_SUFFIX)
     else:
-        cmd += ["--nosign"]
-    # fnpack 产物固定生成在打包目录下的 <appname>.fpk；先删旧产物，避免失败时误用旧包
-    built = os.path.join(FPK_DIR, appname + ".fpk")
-    if os.path.isfile(built):
-        os.remove(built)
-    proc = subprocess.run(cmd, cwd=FPK_DIR, capture_output=True, text=True,
-                          encoding="utf-8", errors="replace")
-    out_text = (proc.stdout or "") + (proc.stderr or "")
-    if out_text.strip():
-        print(out_text.strip())
-    if proc.returncode != 0 or "Packing failed" in out_text:
-        raise RuntimeError("fnpack 打包失败（exit=%d）" % proc.returncode)
-    if not os.path.isfile(built):
-        raise RuntimeError("未找到打包产物: " + built)
-    os.makedirs(INSTALLER, exist_ok=True)
-    out = os.path.join(INSTALLER, "每日速记_飞牛版_v%s.fpk" % version)
-    shutil.copy2(built, out)
-    print("完成: %s (%d KB)" % (out, os.path.getsize(out) // 1024))
-    return out
+        build_appname = appname
+        build_dir = FPK_DIR
+        out_name = "每日速记_飞牛版_v%s.fpk" % version
+    if is_test:
+        mode_desc = "（未签名测试包，包名 %s）" % build_appname
+    elif key:
+        mode_desc = "（开发者证书签名）"
+    else:
+        mode_desc = "（正式包名，未签名）"
+    print("打包 %s v%s ...%s" % (build_appname, version, mode_desc))
+    try:
+        cmd = [fnpack, "build", "--directory", build_dir]
+        if key:
+            cmd += ["--key", key, "--cert", cert]
+        # 1.2.x 没有 --nosign 参数，默认就是未签名打包；1.3.x 如需未签名才需要额外的 --nosign
+        # （这里仅在显式提供签名凭据时追加签名参数，兼容 1.2.x 官方 fnpack）
+        # fnpack 产物生成在打包目录下的 <appname>.fpk；先删旧产物，避免失败时误用旧包
+        built = os.path.join(build_dir, build_appname + ".fpk")
+        if os.path.isfile(built):
+            os.remove(built)
+        proc = subprocess.run(cmd, cwd=build_dir, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        out_text = (proc.stdout or "") + (proc.stderr or "")
+        if out_text.strip():
+            print(out_text.strip())
+        if proc.returncode != 0 or "Packing failed" in out_text:
+            raise RuntimeError("fnpack 打包失败（exit=%d）" % proc.returncode)
+        if not os.path.isfile(built):
+            raise RuntimeError("未找到打包产物: " + built)
+        os.makedirs(INSTALLER, exist_ok=True)
+        out = os.path.join(INSTALLER, out_name)
+        shutil.copy2(built, out)
+        print("完成: %s (%d KB)" % (out, os.path.getsize(out) // 1024))
+        return out
+    finally:
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def main():
@@ -160,8 +284,10 @@ def main():
     ap.add_argument("--fnpack", default=os.environ.get("FNPACK", "fnpack"))
     ap.add_argument("--key", default=os.environ.get("FNPACK_KEY", ""))
     ap.add_argument("--cert", default=os.environ.get("FNPACK_CERT", ""))
+    ap.add_argument("--official-unsigned", action="store_true",
+                    help="用正式包名（不加 -cs）构建未签名正式包")
     args = ap.parse_args()
-    build(args.fnpack, args.key, args.cert)
+    build(args.fnpack, args.key, args.cert, args.official_unsigned)
 
 
 if __name__ == "__main__":

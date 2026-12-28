@@ -29,7 +29,7 @@ namespace DailyNote
         public const string DefaultApi = "https://api.github.com/repos/Hxv1999/DailyNoteWPF/releases";
         public const string DefaultPage = "https://github.com/Hxv1999/DailyNoteWPF/releases";
         // 界面展示用版本号（X.Y.Z-R：主.次.按天-当天发版序，与飞牛版统一）；比较版本仍用 AssemblyVersion（数值四段 X.Y.Z.R）。
-        public const string DisplayVersion = "1.0.11";
+        public const string DisplayVersion = "1.0.12";
 
         private static bool checking;
         private static readonly object Gate = new object();
@@ -89,9 +89,22 @@ namespace DailyNote
         {
             try
             {
-                File.WriteAllText(UiPath,
-                    "{\"updateUrl\":" + JsonSerializer.Serialize(url ?? "") + "}",
-                    new System.Text.UTF8Encoding(false));
+                // 保留 ui.json 里的其它配置（如 feedbackEndpoint / feedbackToken），只更新 updateUrl
+                System.Text.Json.Nodes.JsonObject root = null;
+                try
+                {
+                    if (File.Exists(UiPath))
+                        root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(UiPath)) as System.Text.Json.Nodes.JsonObject;
+                }
+                catch { root = null; }
+                if (root == null) root = new System.Text.Json.Nodes.JsonObject();
+                root["updateUrl"] = url ?? "";
+                var opt = new JsonSerializerOptions
+                {
+                    WriteIndented = false,
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+                };
+                File.WriteAllText(UiPath, root.ToJsonString(opt), new System.Text.UTF8Encoding(false));
             }
             catch { }
         }

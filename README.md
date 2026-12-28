@@ -2,7 +2,7 @@
 
 一款轻量便签工具，像笔记本一样每天自动打开当天的记录，支持 Word 式自动编号与独立待办提醒。提供 **Windows 桌面版**（原生亚克力）与 **Web 版**（可部署到飞牛 NAS，浏览器多端访问）。
 
-![版本](https://img.shields.io/badge/version-v1.0.11-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011%20%2F%20%E9%A3%9E%E7%89%9B%20NAS-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
+![版本](https://img.shields.io/badge/version-v1.0.12-blue) ![平台](https://img.shields.io/badge/platform-Windows%2011%20%2F%20%E9%A3%9E%E7%89%9B%20NAS-brightgreen) ![技术](https://img.shields.io/badge/built%20with-WPF%20%2B%20.NET%2010-purple)
 
 ## 功能特性
 
@@ -98,7 +98,7 @@ Release 中的 `DailyNoteWPF-fnos-Docker-v<版本>.zip` 是 Docker 部署包，�
 8. 在写好的编号条目上右键，可「继续编号」或「重新开始编号」；右键点击链接可「取消超链接」。
 9. 直接 Ctrl+V 粘贴截图或把图片文件拖进编辑区即可插入图片；从 Excel 复制多单元格也会按纯文本粘贴。
 10. 点工具栏 🎵 选择音频文件，或直接把音频文件拖进编辑区插入音频条；点 🔒 可给当前速记或便签单独加密。
-11. 点标题栏 `v1.0.11` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 安全配置应用锁，设置 → 存储导出 / 导入备份，设置 → 编号维护规则。（飞牛版标题栏版本同为 v1.0.11）
+11. 点标题栏 `v1.0.12` 进入设置 → 外观，调整外观、配色、透明度与托盘行为；设置 → 安全配置应用锁，设置 → 存储导出 / 导入备份，设置 → 编号维护规则。（飞牛版标题栏版本同为 v1.0.12）
 
 完整说明见 [使用说明.txt](WPF/使用说明.txt)。
 

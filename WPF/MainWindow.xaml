@@ -40,7 +40,7 @@
                             <Button x:Name="lockAppBtn" Style="{StaticResource CaptionBtn}" Content="锁屏" FontSize="11"
                                     Visibility="Collapsed" ToolTip="立即锁定应用"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="LockAppBtn_Click"/>
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.11"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.12"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -150,6 +150,9 @@
                             </StackPanel>
                         </Button>
                         <Rectangle Width="1" Height="16" Fill="{DynamicResource Divider}" Margin="6,0"/>
+                        <Button x:Name="tableBtn" Style="{StaticResource ToolBtn}" Content="▦" FontSize="13"
+                                Padding="5,2" Margin="0,0,1,0" ToolTip="插入 3×3 表格（也可空行输入 / 选择）"
+                                Click="TableBtn_Click"/>
                         <Button x:Name="lockItemBtn" Style="{StaticResource ToolBtn}" Content="🔒" FontSize="12"
                                 Padding="4,2" Margin="0,0,1,0" ToolTip="给当前速记 / 便签单独加密"
                                 Click="LockItemBtn_Click"/>
@@ -305,6 +308,7 @@
                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                              FocusVisualStyle="{x:Null}"
                              PreviewKeyDown="NoteBox_PreviewKeyDown"
+                             PreviewTextInput="NoteBox_PreviewTextInput"
                              PreviewMouseDoubleClick="NoteBox_PreviewMouseDoubleClick"
                              KeyUp="NoteBox_KeyUp"
                              TextChanged="NoteBox_TextChanged"
@@ -438,6 +442,39 @@
                             </StackPanel>
                         </ScrollViewer>
                     </Grid>
+
+                    <!-- 表格工具栏：光标在表格内时浮在编辑区底部，提供合并/增删行列等操作 -->
+                    <Border x:Name="tableBar" Grid.Column="2" Visibility="Collapsed"
+                            HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                            Margin="8,0,8,14" Padding="5,4" CornerRadius="9"
+                            Background="{DynamicResource MenuBg}"
+                            BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1"
+                            Panel.ZIndex="30">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.24" Color="#000000"/>
+                        </Border.Effect>
+                        <StackPanel Orientation="Horizontal">
+                            <Button Style="{StaticResource ToolBtn}" Content="合并" Padding="7,2"
+                                    ToolTip="合并选中的单元格" Click="TableMergeBtn_Click"/>
+                            <Rectangle Width="1" Height="15" Fill="{DynamicResource Divider}" Margin="4,0"/>
+                            <Button Style="{StaticResource ToolBtn}" Content="上方插行" Padding="6,2"
+                                    ToolTip="在当前行上方插入一行" Click="TableRowAboveBtn_Click"/>
+                            <Button Style="{StaticResource ToolBtn}" Content="下方插行" Padding="6,2"
+                                    ToolTip="在当前行下方插入一行" Click="TableRowBelowBtn_Click"/>
+                            <Button Style="{StaticResource ToolBtn}" Content="左侧插列" Padding="6,2"
+                                    ToolTip="在当前列左侧插入一列" Click="TableColLeftBtn_Click"/>
+                            <Button Style="{StaticResource ToolBtn}" Content="右侧插列" Padding="6,2"
+                                    ToolTip="在当前列右侧插入一列" Click="TableColRightBtn_Click"/>
+                            <Rectangle Width="1" Height="15" Fill="{DynamicResource Divider}" Margin="4,0"/>
+                            <Button Style="{StaticResource ToolBtn}" Content="删行" Padding="6,2"
+                                    ToolTip="删除当前行" Click="TableDeleteRowBtn_Click"/>
+                            <Button Style="{StaticResource ToolBtn}" Content="删列" Padding="6,2"
+                                    ToolTip="删除当前列" Click="TableDeleteColBtn_Click"/>
+                            <Button Style="{StaticResource ToolBtn}" Content="删表" Padding="6,2"
+                                    Foreground="{DynamicResource Danger}"
+                                    ToolTip="删除整个表格" Click="TableDeleteBtn_Click"/>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Grid>
         </Border>
@@ -504,6 +541,76 @@
                             <TextBlock Text="更多颜色…" Margin="7,0,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
+                </StackPanel>
+            </Border>
+        </Popup>
+
+        <!-- 斜杠快捷菜单：空行输入 / 后弹出，支持 ↑↓ 选择、Enter 确认、Esc 取消 -->
+        <Popup x:Name="slashPopup" Placement="Relative" PlacementTarget="{Binding ElementName=noteBox}"
+               StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade" Focusable="False"
+               Closed="SlashPopup_Closed">
+            <Popup.Resources>
+                <Style x:Key="SlashItemBtn" TargetType="Button">
+                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                    <Setter Property="Height" Value="30"/>
+                    <Setter Property="Padding" Value="10,0"/>
+                    <Setter Property="Margin" Value="2,1"/>
+                    <Setter Property="FontSize" Value="12.5"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                    <Setter Property="Foreground" Value="{DynamicResource MenuText}"/>
+                    <Setter Property="Background" Value="Transparent"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="bd" Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}"
+                                        BorderThickness="{TemplateBinding BorderThickness}"
+                                        CornerRadius="6" Padding="{TemplateBinding Padding}">
+                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                      VerticalAlignment="Center"/>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="bd" Property="Background" Value="{DynamicResource NavHover}"/>
+                                    </Trigger>
+                                    <Trigger Property="Tag" Value="sel">
+                                        <Setter TargetName="bd" Property="Background" Value="{DynamicResource AccentSoftBg}"/>
+                                        <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Style>
+            </Popup.Resources>
+            <Border CornerRadius="8" Padding="4,5" MinWidth="190"
+                    Background="{DynamicResource MenuBg}"
+                    BorderBrush="{DynamicResource MenuBorder}" BorderThickness="1">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="2" Opacity="0.28" Color="#000000"/>
+                </Border.Effect>
+                <StackPanel x:Name="slashList">
+                    <TextBlock Text="快捷格式" FontSize="10.5" Foreground="{DynamicResource TextSecondary}"
+                               Margin="9,3,9,4"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="H1　一级标题"
+                            CommandParameter="h1" Click="SlashItem_Click"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="H2　二级标题"
+                            CommandParameter="h2" Click="SlashItem_Click"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="H3　三级标题"
+                            CommandParameter="h3" Click="SlashItem_Click"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="H4　四级标题"
+                            CommandParameter="h4" Click="SlashItem_Click"/>
+                    <Rectangle Height="1" Margin="7,4" Fill="{DynamicResource Divider}"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="·　无序列表"
+                            CommandParameter="ul" Click="SlashItem_Click"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="1.　有序列表"
+                            CommandParameter="ol" Click="SlashItem_Click"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="—　分割线"
+                            CommandParameter="hr" Click="SlashItem_Click"/>
+                    <Button Style="{StaticResource SlashItemBtn}" Content="▦　插入表格 3×3"
+                            CommandParameter="table" Click="SlashItem_Click"/>
                 </StackPanel>
             </Border>
         </Popup>

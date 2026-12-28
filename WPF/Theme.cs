@@ -191,7 +191,17 @@ namespace DailyNote
             Set("WarnBg", B(dark ? "#3A3324" : "#FFF8E8"));
             Set("WarnBorder", B(dark ? "#5E5030" : "#F0DCA8"));
             Set("WarnText", B(dark ? "#D9BA6D" : "#9A7434"));
-            Set("Divider", B(dark ? "#3D4652" : "#E6EBF1"));
+            // 透明（亚克力）模式下分割线用中性灰 + 更高不透明度：原来的浅色 #E6EBF1 再压到 35% 后
+            // 在透明壁纸上几乎看不见，分割线和表格边框都会「消失」。
+            Set("Divider", acrylic
+                ? B(dark ? (byte)0xC0 : (byte)0xD2, dark ? "#9AA8BA" : "#7F8D9E")
+                : B(dark ? "#3D4652" : "#E6EBF1"));
+            // 表格单元格保持编辑区原本底色（不填充白色 / 半透明白），透明模式直接透出壁纸；
+            // 表格可见性由 TableCellBorder 的格线保证。
+            Set("TableCellBg", Brushes.Transparent);
+            Set("TableCellBorder", acrylic
+                ? B(dark ? (byte)0xB8 : (byte)0xCC, dark ? "#9FB0C4" : "#7E8C9D")
+                : B(dark ? "#3D4652" : "#D2DAE4"));
             // 右键菜单专用实色背景/文字：不加入下方亚克力缩放列表，保证任何主题下菜单都清晰可读
             Set("MenuBg", B(dark ? "#232A33" : "#FFFFFF"));
             Set("MenuBorder", B(dark ? "#55637A" : "#B8C6D8"));
@@ -244,7 +254,8 @@ namespace DailyNote
                 setAlpha("NavHover", (byte)Math.Min(235, Math.Max((byte)70, navA + 20)));
                 setAlpha("NavSelBg", (byte)Math.Min(240, Math.Max((byte)90, navA + 45)));
                 setAlpha("AccentSoftBg", (byte)Math.Min(220, Math.Max((byte)70, navA + 25)));
-                setAlpha("Divider", (byte)Math.Min(210, Math.Max((byte)90, rootA + 45)));
+                // 分割线：透明模式下保持足够对比度（最低 150 ≈ 59% 不透明度），避免在壁纸上看不清
+                setAlpha("Divider", (byte)Math.Min(235, Math.Max(150, rootA + 110)));
             }
 
             if (w != null) Ui.ApplyMaterial(w, acrylic, dark);

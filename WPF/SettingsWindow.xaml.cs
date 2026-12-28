@@ -354,7 +354,7 @@ namespace DailyNote
             {
                 cur.sync_creator = r.creator;
                 string msg = "✔ 密钥验证通过：已识别同步账号（创建人）" + r.creator + "，当前文件夹有 " + r.matched + " 个密钥一致的文件。点「确定」保存后生效。";
-                if (r.legacy > 0) msg += "另有 " + r.legacy + " 个旧版无密钥指纹文件（用飞牛端 1.0.11 打开一次会自动补写）。";
+                if (r.legacy > 0) msg += "另有 " + r.legacy + " 个旧版无密钥指纹文件（用飞牛端 1.0.12 打开一次会自动补写）。";
                 if (r.mismatched > 0) msg += "另有 " + r.mismatched + " 个其他密钥的文件将被忽略。";
                 verifyText.Text = msg;
             }
@@ -365,7 +365,7 @@ namespace DailyNote
             }
             else if (r.legacy > 0)
             {
-                verifyText.Text = "文件夹中只有 " + r.legacy + " 个旧版无密钥指纹的文件：请先用飞牛端 1.0.11 打开一次每日速记（会自动补写密钥指纹并同步到共享文件夹），再点「验证密钥」。";
+                verifyText.Text = "文件夹中只有 " + r.legacy + " 个旧版无密钥指纹的文件：请先用飞牛端 1.0.12 打开一次每日速记（会自动补写密钥指纹并同步到共享文件夹），再点「验证密钥」。";
             }
             else if (!string.IsNullOrEmpty(r.error))
             {
@@ -563,6 +563,18 @@ namespace DailyNote
             try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
             catch { }
             e.Handled = true;
+        }
+
+        private void FeedbackBtn_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                new FeedbackWindow(orig) { Owner = this }.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                new ConfirmWindow(orig, "打开反馈窗口失败：" + ex.Message, okOnly: true) { Owner = this }.ShowDialog();
+            }
         }
 
         private void CheckUpdateBtn_Click(object sender, RoutedEventArgs e)

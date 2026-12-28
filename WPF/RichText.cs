@@ -22,21 +22,127 @@ namespace DailyNote
         private static readonly Regex MailRegex = new Regex(
             @"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", RegexOptions.Compiled);
 
-        /// <summary>把 FlowDocument 的每个顶层段落读成一行纯文本（图片为 \uFFFC，超链接为其文本）。</summary>
+        private static readonly double[] HeadingSizes = { 27, 22, 18.5, 16 };
+        private static readonly double[] HeadingLineHeights = { 36, 30, 26, 23 };
+        private static readonly double[] HeadingTopMargins = { 10, 12, 12, 12 };
+        private static readonly double[] HeadingBottomMargins = { 8, 6, 6, 4 };
+
+        public static bool IsDivider(Paragraph p)
+        {
+            return p != null && (p.Tag as string) == "hr";
+        }
+
+        public static bool IsHeading(Paragraph p, out int level)
+        {
+            level = 0;
+            string tag = p == null ? null : p.Tag as string;
+            if (tag != null && tag.Length == 2 && tag[0] == 'h' && tag[1] >= '1' && tag[1] <= '4')
+            {
+                level = tag[1] - '0';
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>把段落设为 H1-H4 标题（字号、加粗、行高、段距与飞牛端 CSS 对齐）。</summary>
+        public static void ApplyHeading(Paragraph p, int level)
+        {
+            if (p == null) return;
+            level = Math.Max(1, Math.Min(4, level));
+            p.Tag = "h" + level;
+            p.FontSize = HeadingSizes[level - 1];
+            p.FontWeight = FontWeights.Bold;
+            p.LineHeight = HeadingLineHeights[level - 1];
+            p.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            p.Margin = new Thickness(0, HeadingTopMargins[level - 1], 0, HeadingBottomMargins[level - 1]);
+            if (level == 1)
+            {
+                p.BorderThickness = new Thickness(0, 0, 0, 1);
+                try { p.SetResourceReference(Block.BorderBrushProperty, "Divider"); } catch { }
+            }
+        }
+
+        /// <summary>清除标题格式，恢复普通正文段落（保留原有内联内容）。</summary>
+        public static void ClearHeading(Paragraph p)
+        {
+            if (p == null) return;
+            int lv;
+            if (!IsHeading(p, out lv)) return;
+            p.Tag = null;
+            p.ClearValue(TextElement.FontSizeProperty);
+            p.ClearValue(TextElement.FontWeightProperty);
+            p.ClearValue(Block.LineHeightProperty);
+            p.ClearValue(Block.LineStackingStrategyProperty);
+            p.ClearValue(Block.MarginProperty);
+            p.ClearValue(Block.BorderThicknessProperty);
+            p.ClearValue(Block.BorderBrushProperty);
+        }
+
+        /// <summary>创建一条分割线段落（Tag=hr，底部 1px 分隔线，HTML 输出 &lt;hr&gt;）。</summary>
+        public static Paragraph CreateDivider()
+        {
+            var p = new Paragraph();
+            p.Tag = "hr";
+            p.Margin = new Thickness(0, 12, 0, 12);
+            p.BorderThickness = new Thickness(0, 0, 0, 1);
+            try { p.SetResourceReference(Block.BorderBrushProperty, "Divider"); } catch { }
+            p.LineHeight = 2;
+            p.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            p.FontSize = 2;
+            p.Inlines.Add(new Run("\u200B"));
+            return p;
+        }
+
+        /// <summary>把 FlowDocument 的每个顶层段落读成一行纯文本（图片为 \uFFFC，超链接为其文本）。
+        /// 只返回 Paragraph，保证与 Paragraphs(doc) 一一对应；表格不参与自动编号。</summary>
         public static string[] GetLines(FlowDocument doc)
         {
             var lines = new List<string>();
             foreach (Block b in doc.Blocks)
             {
                 var p = b as Paragraph;
-                lines.Add(p == null ? "" : new TextRange(p.ContentStart, p.ContentEnd).Text);
+                if (p == null) continue;
+                lines.Add(IsDivider(p) ? "———" : new TextRange(p.ContentStart, p.ContentEnd).Text);
             }
             return lines.ToArray();
         }
 
+        private static string TablePlainText(Table table)
+        {
+            if (table == null) return "";
+            var rows = new List<string>();
+            foreach (TableRowGroup g in table.RowGroups)
+            {
+                foreach (TableRow row in g.Rows)
+                {
+                    var cells = new List<string>();
+                    foreach (TableCell cell in row.Cells)
+                    {
+                        string txt = new TextRange(cell.ContentStart, cell.ContentEnd).Text ?? "";
+                        txt = txt.Replace("\r\n", " ").Replace("\r", " ").Replace("\n", " ").Trim();
+                        cells.Add(txt);
+                    }
+                    rows.Add(string.Join("\t", cells));
+                }
+            }
+            return string.Join("\n", rows);
+        }
+
         public static string GetText(FlowDocument doc)
         {
-            return string.Join("\n", GetLines(doc));
+            var lines = new List<string>();
+            foreach (Block b in doc.Blocks)
+            {
+                var p = b as Paragraph;
+                if (p != null)
+                {
+                    lines.Add(IsDivider(p) ? "———" : new TextRange(p.ContentStart, p.ContentEnd).Text);
+                    continue;
+                }
+                var t = b as Table;
+                if (t != null) lines.Add(TablePlainText(t));
+            }
+            return string.Join("\n", lines);
         }
 
         /// <summary>用纯文本重建文档：每行一个段落。用于兼容旧 .txt。</summary>
@@ -279,17 +385,33 @@ namespace DailyNote
         {
             if (doc == null) return "";
             int imgs = 0, links = 0;
+            var structure = new StringBuilder();
             foreach (Block b in doc.Blocks)
             {
-                var p = b as Paragraph;
-                if (p == null) continue;
-                foreach (Inline inl in p.Inlines)
+                if (b is Paragraph p)
                 {
-                    if (inl is InlineUIContainer) imgs++;
-                    else if (inl is Hyperlink) links++;
+                    structure.Append(p.Tag as string ?? "p").Append(';');
+                    foreach (Inline inl in p.Inlines)
+                    {
+                        if (inl is InlineUIContainer) imgs++;
+                        else if (inl is Hyperlink) links++;
+                    }
+                }
+                else if (b is Table t)
+                {
+                    structure.Append("table[");
+                    foreach (TableRowGroup g in t.RowGroups)
+                        foreach (TableRow row in g.Rows)
+                        {
+                            structure.Append(row.Cells.Count).Append(':');
+                            foreach (TableCell cell in row.Cells)
+                                structure.Append(cell.RowSpan).Append('x').Append(cell.ColumnSpan).Append(',');
+                            structure.Append('|');
+                        }
+                    structure.Append("];");
                 }
             }
-            return imgs + "|" + links + "|" + GetText(doc);
+            return imgs + "|" + links + "|" + structure + "|" + GetText(doc);
         }
 
         /// <summary>文档是否含图片/超链接等富内容（决定是否需要 companion 文件）。</summary>
@@ -297,8 +419,10 @@ namespace DailyNote
         {
             foreach (Block b in doc.Blocks)
             {
+                if (b is Table) return true;
                 var p = b as Paragraph;
                 if (p == null) continue;
+                if (p.Tag != null) return true;
                 foreach (Inline inl in p.Inlines)
                     if (!(inl is Run)) return true;
             }
@@ -345,57 +469,111 @@ namespace DailyNote
             foreach (Block b in doc.Blocks)
             {
                 var p = b as Paragraph;
-                if (p == null) continue;
-                sb.Append("<p>");
-                foreach (Inline inl in p.Inlines)
+                if (p != null)
                 {
-                    if (inl is InlineUIContainer iuc && iuc.Child is AudioBar ab)
-                    {
-                        sb.Append("<span class=\"dn-audio\" contenteditable=\"false\" data-src=\"")
-                          .Append(ab.DataUri).Append("\" data-name=\"")
-                          .Append(WebUtility.HtmlEncode(ab.AudioName)).Append("\"></span>");
-                    }
-                    else if (inl is InlineUIContainer iucImg && iucImg.Child is Image img)
-                    {
-                        string uri = ImageSourceToDataUri(img.Source);
-                        if (uri != null) sb.Append("<img src=\"").Append(uri).Append("\" />");
-                    }
-                    else if (inl is Hyperlink h)
-                    {
-                        string label = new TextRange(h.ContentStart, h.ContentEnd).Text;
-                        string url = h.NavigateUri == null ? "" : h.NavigateUri.ToString();
-                        sb.Append("<a href=\"").Append(WebUtility.HtmlEncode(url)).Append("\">")
-                          .Append(WebUtility.HtmlEncode(label)).Append("</a>");
-                    }
-                    else if (inl is Bold bo)
-                    {
-                        sb.Append("<span style=\"font-weight:bold\">")
-                          .Append(WebUtility.HtmlEncode(InlineText(bo))).Append("</span>");
-                    }
-                    else if (inl is Italic it)
-                    {
-                        sb.Append("<span style=\"font-style:italic\">")
-                          .Append(WebUtility.HtmlEncode(InlineText(it))).Append("</span>");
-                    }
-                    else if (inl is Run run)
-                    {
-                        // 空 Run 带字体样式时会输出 <span style="..."></span>，
-                        // 使空段落不再是 :empty，飞牛端因此塌陷掉空行；直接跳过空 Run。
-                        if (string.IsNullOrEmpty(run.Text)) continue;
-                        string style = RunStyle(run);
-                        string txt = WebUtility.HtmlEncode(run.Text);
-                        if (!string.IsNullOrEmpty(style))
-                            sb.Append("<span style=\"").Append(style).Append("\">").Append(txt).Append("</span>");
-                        else sb.Append(txt);
-                    }
-                    else
-                    {
-                        sb.Append(WebUtility.HtmlEncode(new TextRange(inl.ContentStart, inl.ContentEnd).Text));
-                    }
+                    if (IsDivider(p)) { sb.Append("<hr>"); continue; }
+                    int lv;
+                    bool heading = IsHeading(p, out lv);
+                    string tag = heading ? "h" + lv : "p";
+                    sb.Append("<").Append(tag).Append(">");
+                    AppendInlines(sb, p);
+                    sb.Append("</").Append(tag).Append(">");
+                    continue;
                 }
-                sb.Append("</p>");
+                var t = b as Table;
+                if (t != null) AppendTableHtml(sb, t);
             }
             return sb.ToString();
+        }
+
+        private static void AppendTableHtml(StringBuilder sb, Table table)
+        {
+            if (table == null) return;
+            sb.Append("<table class=\"dn-table\"><tbody>");
+            foreach (TableRowGroup g in table.RowGroups)
+            {
+                foreach (TableRow row in g.Rows)
+                {
+                    sb.Append("<tr>");
+                    foreach (TableCell cell in row.Cells)
+                    {
+                        sb.Append("<td");
+                        if (cell.RowSpan > 1) sb.Append(" rowspan=\"").Append(cell.RowSpan).Append("\"");
+                        if (cell.ColumnSpan > 1) sb.Append(" colspan=\"").Append(cell.ColumnSpan).Append("\"");
+                        sb.Append(">");
+                        bool any = false;
+                        foreach (Block cb in cell.Blocks)
+                        {
+                            if (cb is Paragraph cp)
+                            {
+                                // 高度占位段落只用于 WPF 布局，不写入 HTML，保证与飞牛端 HTML 一致
+                                if (TableOps.IsRowHeightFiller(cp)) continue;
+                                AppendInlines(sb, cp);
+                                any = true;
+                            }
+                            else if (cb is Table nested)
+                            {
+                                AppendTableHtml(sb, nested);
+                                any = true;
+                            }
+                        }
+                        if (!any) sb.Append("<br>");
+                        sb.Append("</td>");
+                    }
+                    sb.Append("</tr>");
+                }
+            }
+            sb.Append("</tbody></table>");
+        }
+
+        private static void AppendInlines(StringBuilder sb, Paragraph p)
+        {
+            foreach (Inline inl in p.Inlines)
+            {
+                if (inl is InlineUIContainer iuc && iuc.Child is AudioBar ab)
+                {
+                    sb.Append("<span class=\"dn-audio\" contenteditable=\"false\" data-src=\"")
+                      .Append(ab.DataUri).Append("\" data-name=\"")
+                      .Append(WebUtility.HtmlEncode(ab.AudioName)).Append("\"></span>");
+                }
+                else if (inl is InlineUIContainer iucImg && iucImg.Child is Image img)
+                {
+                    string uri = ImageSourceToDataUri(img.Source);
+                    if (uri != null) sb.Append("<img src=\"").Append(uri).Append("\" />");
+                }
+                else if (inl is Hyperlink h)
+                {
+                    string label = new TextRange(h.ContentStart, h.ContentEnd).Text;
+                    string url = h.NavigateUri == null ? "" : h.NavigateUri.ToString();
+                    sb.Append("<a href=\"").Append(WebUtility.HtmlEncode(url)).Append("\">")
+                      .Append(WebUtility.HtmlEncode(label)).Append("</a>");
+                }
+                else if (inl is Bold bo)
+                {
+                    sb.Append("<span style=\"font-weight:bold\">")
+                      .Append(WebUtility.HtmlEncode(InlineText(bo))).Append("</span>");
+                }
+                else if (inl is Italic it)
+                {
+                    sb.Append("<span style=\"font-style:italic\">")
+                      .Append(WebUtility.HtmlEncode(InlineText(it))).Append("</span>");
+                }
+                else if (inl is Run run)
+                {
+                    // 空 Run 带字体样式时会输出 <span style="..."></span>，
+                    // 使空段落不再是 :empty，飞牛端因此塌陷掉空行；直接跳过空 Run。
+                    if (string.IsNullOrEmpty(run.Text)) continue;
+                    string style = RunStyle(run);
+                    string txt = WebUtility.HtmlEncode(run.Text);
+                    if (!string.IsNullOrEmpty(style))
+                        sb.Append("<span style=\"").Append(style).Append("\">").Append(txt).Append("</span>");
+                    else sb.Append(txt);
+                }
+                else
+                {
+                    sb.Append(WebUtility.HtmlEncode(new TextRange(inl.ContentStart, inl.ContentEnd).Text));
+                }
+            }
         }
 
         private static string InlineText(Inline inl)
@@ -540,22 +718,224 @@ namespace DailyNote
             var doc = new FlowDocument();
             if (string.IsNullOrEmpty(html)) return doc;
             string s = html.Replace("\r\n", "\n").Replace("\r", "\n");
-            // 逐段解析 <p>...</p>；没有 <p> 时把整段当一行
-            var paraRe = new Regex(@"(?is)<p\b[^>]*>(.*?)</p>|<div\b[^>]*>(.*?)</div>");
-            var paras = paraRe.Matches(s);
-            if (paras.Count == 0)
+            int pos = 0;
+            while (pos < s.Length)
             {
-                AddInlineHtml(doc, new Paragraph(), StripTags(s));
-                return doc;
-            }
-            foreach (Match pm in paras)
-            {
-                string body = pm.Groups[1].Success ? pm.Groups[1].Value : pm.Groups[2].Value;
-                var p = new Paragraph();
-                ParseInlineHtml(body, p);
-                doc.Blocks.Add(p);
+                while (pos < s.Length && char.IsWhiteSpace(s[pos])) pos++;
+                if (pos >= s.Length) break;
+                if (s[pos] != '<')
+                {
+                    int next = s.IndexOf('<', pos);
+                    if (next < 0) next = s.Length;
+                    string txt = s.Substring(pos, next - pos);
+                    if (!string.IsNullOrWhiteSpace(txt))
+                    {
+                        var tp = new Paragraph();
+                        ParseInlineHtml(txt, tp);
+                        if (tp.Inlines.Count == 0) tp.Inlines.Add(new Run(WebUtility.HtmlDecode(txt)));
+                        doc.Blocks.Add(tp);
+                    }
+                    pos = next;
+                    continue;
+                }
+                if (string.CompareOrdinal(s, pos, "<!--", 0, 4) == 0)
+                {
+                    int ce = s.IndexOf("-->", pos + 4, StringComparison.Ordinal);
+                    pos = ce < 0 ? s.Length : ce + 3;
+                    continue;
+                }
+                // 表格：整块解析，支持 rowspan / colspan 与单元格内文本
+                if (Regex.IsMatch(s.Substring(pos), @"^(?is)<table\b[^>]*>"))
+                {
+                    int openEnd = s.IndexOf('>', pos);
+                    int close = s.IndexOf("</table>", openEnd + 1, StringComparison.OrdinalIgnoreCase);
+                    string inner = close < 0 ? s.Substring(openEnd + 1) : s.Substring(openEnd + 1, close - openEnd - 1);
+                    var table = ParseTableHtml(inner);
+                    if (table != null) doc.Blocks.Add(table);
+                    pos = close < 0 ? s.Length : close + "</table>".Length;
+                    continue;
+                }
+                // 标题 H1-H4
+                var hm = Regex.Match(s.Substring(pos), @"^(?is)<h([1-4])\b[^>]*>");
+                if (hm.Success)
+                {
+                    int lv = hm.Groups[1].Value[0] - '0';
+                    int openEnd = s.IndexOf('>', pos);
+                    string closeTag = "</h" + lv + ">";
+                    int close = s.IndexOf(closeTag, openEnd + 1, StringComparison.OrdinalIgnoreCase);
+                    string inner = close < 0 ? s.Substring(openEnd + 1) : s.Substring(openEnd + 1, close - openEnd - 1);
+                    var hp = new Paragraph();
+                    ParseInlineHtml(inner, hp);
+                    if (hp.Inlines.Count == 0 && !string.IsNullOrEmpty(StripTags(inner)))
+                        hp.Inlines.Add(new Run(WebUtility.HtmlDecode(StripTags(inner))));
+                    ApplyHeading(hp, lv);
+                    doc.Blocks.Add(hp);
+                    pos = close < 0 ? s.Length : close + closeTag.Length;
+                    continue;
+                }
+                // 分割线
+                var hr = Regex.Match(s.Substring(pos), @"^(?is)<hr\b[^>]*/?>");
+                if (hr.Success)
+                {
+                    doc.Blocks.Add(CreateDivider());
+                    pos += hr.Length;
+                    continue;
+                }
+                // 普通段落 / div
+                var pm = Regex.Match(s.Substring(pos), @"^(?is)<(p|div)\b[^>]*>");
+                if (pm.Success)
+                {
+                    string tag = pm.Groups[1].Value.ToLowerInvariant();
+                    int openEnd = s.IndexOf('>', pos);
+                    string closeTag = "</" + tag + ">";
+                    int close = s.IndexOf(closeTag, openEnd + 1, StringComparison.OrdinalIgnoreCase);
+                    // 嵌套 div 时找到配对的结束标签
+                    if (tag == "div")
+                    {
+                        int depth = 1, scan = openEnd + 1;
+                        while (depth > 0)
+                        {
+                            var nextOpen = Regex.Match(s.Substring(scan), @"(?is)<div\b[^>]*>");
+                            var nextClose = Regex.Match(s.Substring(scan), @"(?is)</div\s*>");
+                            if (!nextClose.Success) { close = -1; break; }
+                            if (nextOpen.Success && nextOpen.Index < nextClose.Index)
+                            {
+                                depth++; scan += nextOpen.Index + nextOpen.Length;
+                            }
+                            else
+                            {
+                                depth--; scan += nextClose.Index + nextClose.Length;
+                                if (depth == 0) close = scan - nextClose.Length;
+                            }
+                        }
+                    }
+                    string inner = close < 0 ? s.Substring(openEnd + 1) : s.Substring(openEnd + 1, close - openEnd - 1);
+                    var p = new Paragraph();
+                    ParseInlineHtml(inner, p);
+                    doc.Blocks.Add(p);
+                    pos = close < 0 ? s.Length : close + closeTag.Length;
+                    continue;
+                }
+                if (Regex.IsMatch(s.Substring(pos), @"^(?is)<br\s*/?>"))
+                {
+                    doc.Blocks.Add(new Paragraph());
+                    pos += Regex.Match(s.Substring(pos), @"^(?is)<br\s*/?>").Length;
+                    continue;
+                }
+                // 其它不识别的标签：跳过该标签，避免死循环
+                int gt = s.IndexOf('>', pos);
+                pos = gt < 0 ? s.Length : gt + 1;
             }
             return doc;
+        }
+
+        private static int ParseSpanAttr(string attrs, string name)
+        {
+            string v = HtmlAttrValue(attrs, name);
+            int n;
+            if (int.TryParse(v, out n)) return Math.Max(1, Math.Min(50, n));
+            return 1;
+        }
+
+        private static Table ParseTableHtml(string inner)
+        {
+            if (string.IsNullOrWhiteSpace(inner)) return null;
+            var rows = Regex.Matches(inner, @"(?is)<tr\b[^>]*>(.*?)</tr>");
+            if (rows.Count == 0) return null;
+            var occ = new List<List<bool>>();
+            int rowIndex = 0, maxCols = 0, cellCount = 0;
+            foreach (Match rm in rows)
+            {
+                string rowHtml = rm.Groups[1].Value;
+                int c = 0;
+                foreach (Match cm in Regex.Matches(rowHtml, @"(?is)<t[dh]\b([^>]*)>(.*?)</t[dh]>"))
+                {
+                    while (SlotBool(occ, rowIndex, c)) c++;
+                    string attrs = cm.Groups[1].Value;
+                    int rs = ParseSpanAttr(attrs, "rowspan");
+                    int cs = ParseSpanAttr(attrs, "colspan");
+                    for (int rr = rowIndex; rr < rowIndex + rs; rr++)
+                        for (int cc = c; cc < c + cs; cc++) MarkBool(occ, rr, cc);
+                    cellCount++;
+                    c += cs;
+                    if (c > maxCols) maxCols = c;
+                }
+                rowIndex++;
+            }
+            if (cellCount == 0 || maxCols == 0) return null;
+
+            var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 8, 0, 10), Background = System.Windows.Media.Brushes.Transparent };
+            for (int c = 0; c < maxCols; c++)
+                table.Columns.Add(new TableColumn { Width = new GridLength(1, GridUnitType.Star) });
+            var rowsOut = new List<TableRow>();
+            for (int r = 0; r < rowIndex; r++)
+            {
+                var tr = new TableRow();
+                rowsOut.Add(tr);
+            }
+            var cellsByRow = new List<List<TableCell>>();
+            for (int r = 0; r < rowIndex; r++) cellsByRow.Add(new List<TableCell>());
+            // 按原顺序重建单元格（保留 rowspan / colspan）
+            int rowIdx = 0;
+            foreach (Match rm in rows)
+            {
+                string rowHtml = rm.Groups[1].Value;
+                foreach (Match cm in Regex.Matches(rowHtml, @"(?is)<t[dh]\b([^>]*)>(.*?)</t[dh]>"))
+                {
+                    string attrs = cm.Groups[1].Value;
+                    int rs = Math.Max(1, Math.Min(ParseSpanAttr(attrs, "rowspan"), Math.Max(1, rowIndex - rowIdx)));
+                    int cs = ParseSpanAttr(attrs, "colspan");
+                    var cell = new TableCell();
+                    // 单元格底色用主题表格资源（含透明模式专用配色），不要写死 Transparent，
+                    // 否则打开已保存的速记时表格和壁纸糊在一起看不清。
+                    try { cell.SetResourceReference(TableCell.BackgroundProperty, "TableCellBg"); }
+                    catch { cell.Background = System.Windows.Media.Brushes.Transparent; }
+                    try { cell.SetResourceReference(TableCell.ForegroundProperty, "NoteText"); } catch { }
+                    cell.Padding = new Thickness(7, 5, 7, 5);
+                    cell.BorderThickness = new Thickness(1);
+                    try { cell.SetResourceReference(TableCell.BorderBrushProperty, "TableCellBorder"); } catch { }
+                    cell.RowSpan = rs;
+                    cell.ColumnSpan = cs;
+                    var p = new Paragraph();
+                    string ch = Regex.Replace(cm.Groups[2].Value, @"(?is)</?p\b[^>]*>", " ");
+                    ch = Regex.Replace(ch, @"(?is)</?div\b[^>]*>", "<br>");
+                    ParseInlineHtml(ch, p);
+                    if (p.Inlines.Count == 0) p.Inlines.Add(new Run(""));
+                    p.Margin = new Thickness(0, 1, 0, 1);
+                    cell.Blocks.Add(p);
+                    cellsByRow[rowIdx].Add(cell);
+                }
+                rowIdx++;
+            }
+            var group = new TableRowGroup();
+            for (int r = 0; r < rowIndex; r++)
+            {
+                var tr = rowsOut[r];
+                foreach (var cell in cellsByRow[r]) tr.Cells.Add(cell);
+                group.Rows.Add(tr);
+            }
+            table.RowGroups.Add(group);
+            // 被跨行合并盖住的空 <tr> 在 WPF 里高度为 0，补高度占位段落，避免 RowSpan>1 的合并格被压成一行
+            try
+            {
+                var gm = TableOps.Build(table);
+                TableOps.ApplyRowHeightFillers(gm);
+            }
+            catch { }
+            return table;
+        }
+
+        private static bool SlotBool(List<List<bool>> occ, int r, int c)
+        {
+            if (r < 0 || c < 0 || r >= occ.Count || c >= occ[r].Count) return false;
+            return occ[r][c];
+        }
+
+        private static void MarkBool(List<List<bool>> occ, int r, int c)
+        {
+            while (occ.Count <= r) occ.Add(new List<bool>());
+            while (occ[r].Count <= c) occ[r].Add(false);
+            occ[r][c] = true;
         }
 
         private static void AddInlineHtml(FlowDocument doc, Paragraph p, string text)

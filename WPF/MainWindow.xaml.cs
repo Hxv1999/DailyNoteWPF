@@ -94,6 +94,27 @@ namespace DailyNote
 
         // 格式工具栏：同步选中文本的格式状态时避免回写触发的递归
         private bool syncingFormat;
+        // 表格单元格选区（与飞牛端一致：鼠标按格拖选 / Shift 点选，按格模型取矩形范围）。
+        // 不直接用 RichTextBox 的文本选区内含单元格：WPF 在格边界会把相邻格也算进来，导致「多合并」。
+        private Table _cellSelTable;
+        private TableCell _cellSelAnchor;
+        private TableCell _cellSelHover;
+        private bool _cellSelDragging;
+        private readonly HashSet<TableCell> _cellSelCells = new HashSet<TableCell>();
+        private static readonly Brush CellSelHighlightBrush = CreateCellSelHighlightBrush();
+        private static Brush CreateCellSelHighlightBrush()
+        {
+            var b = new SolidColorBrush(Color.FromArgb(72, 82, 140, 210));
+            b.Freeze();
+            return b;
+        }
+
+        // 斜杠快捷菜单：空行按 / 弹出，↑↓ 选择、Enter 确认、Esc 取消
+        private bool slashOpen;
+        private int slashIndex;
+        private Paragraph slashPara;
+        private List<Button> slashButtons = new List<Button>();
+        private bool slashMutating;
 
         // 单实例激活消息（第二实例发来后由主窗口恢复显示，包括从托盘恢复）
         public const int WM_RESTORE = 0x0400 + 120;
@@ -111,9 +132,14 @@ namespace DailyNote
             DataObject.AddPastingHandler(this, NoteBox_Pasting);
             AddHandler(CommandManager.PreviewExecutedEvent, new ExecutedRoutedEventHandler(OnPreviewPasteExecuted));
             AddHandler(Hyperlink.ClickEvent, new RoutedEventHandler(NoteBox_LinkClick));
+            // 表格单元格选区：按格记录锚点与当前格，合并时只合并选中的单元格（避免 WPF 文本选区在格边界多选邻格）
+            noteBox.PreviewMouseLeftButtonDown += NoteBox_CellSelMouseDown;
+            noteBox.PreviewMouseMove += NoteBox_CellSelMouseMove;
+            noteBox.PreviewMouseLeftButtonUp += NoteBox_CellSelMouseUp;
 
             cfg = Store.Load();
             Store.ActiveSettings = cfg;
+            pinned = cfg.window_pinned;   // 记忆上次置顶/取消置顶的选择
             // 填写了访问密钥但尚未识别创建人时，按共享文件夹内密钥指纹自动补出同步账号
             if (!string.IsNullOrWhiteSpace(cfg.sync_key) && string.IsNullOrWhiteSpace(cfg.sync_creator))
             {
@@ -392,6 +418,570 @@ namespace DailyNote
             }
             catch { }
             finally { syncingFormat = false; }
+            if (slashOpen && slashPara != null && noteBox.CaretPosition.Paragraph != slashPara) CloseSlashPopup();
+            UpdateTableBarVisibility();
+        }
+
+        // ---------- 斜杠快捷菜单 / 表格工具栏 ----------
+        private void EnsureSlashButtons()
+        {
+            if (slashButtons.Count == 0 && slashList != null)
+                slashButtons = slashList.Children.OfType<Button>().ToList();
+        }
+
+        private void UpdateSlashSelection()
+        {
+            EnsureSlashButtons();
+            for (int i = 0; i < slashButtons.Count; i++)
+                slashButtons[i].Tag = i == slashIndex ? "sel" : null;
+        }
+
+        private void CloseSlashPopup()
+        {
+            slashOpen = false;
+            slashPara = null;
+            if (slashPopup != null) slashPopup.IsOpen = false;
+        }
+
+        private void SlashPopup_Closed(object sender, EventArgs e)
+        {
+            slashOpen = false;
+            slashPara = null;
+        }
+
+        /// <summary>在空段落按 / 时插入斜杠并打开快捷菜单。返回 true 表示已接管输入。</summary>
+        private bool TryOpenSlashMenu(bool existingSlash = false)
+        {
+            // 状态不一致时复位：避免 Popup 被异常关闭（Closed 未触发）后 slashOpen 卡住，
+            // 导致后续按 / 永远直接返回、菜单再也呼不出来。
+            if (slashOpen)
+            {
+                if (slashPopup == null || !slashPopup.IsOpen) { slashOpen = false; slashPara = null; }
+                else return false;
+            }
+            if (imeComposing) return false;
+            if (!noteBox.Selection.IsEmpty) return false;
+            if (TableOps.FindTableCell(noteBox.CaretPosition) != null) return false;
+            Paragraph p = noteBox.CaretPosition.Paragraph;
+            if (p == null)
+            {
+                // 空文档还没有段落，或光标在块边界上：补一个段落再打开菜单
+                p = new Paragraph();
+                noteBox.Document.Blocks.Add(p);
+                noteBox.CaretPosition = p.ContentStart;
+            }
+            int lv;
+            if (RichText.IsHeading(p, out lv) || RichText.IsDivider(p)) return false;
+            string txt = new TextRange(p.ContentStart, p.ContentEnd).Text ?? "";
+            txt = txt.Replace("\r", "").Replace("\n", "").Replace("\u200b", "").Replace("\ufeff", "");
+            bool isEmpty = txt.Trim().Length == 0;
+            bool isSlash = txt == "/" || txt == "／";
+            if (!(isEmpty || (existingSlash && isSlash))) return false;
+            foreach (Inline inl in p.Inlines)
+                if (inl is InlineUIContainer) return false;
+
+            slashMutating = true;
+            try
+            {
+                p.Inlines.Clear();
+                p.Inlines.Add(new Run("/"));
+                slashPara = p;
+                slashOpen = true;
+                slashIndex = 0;
+                UpdateSlashSelection();
+                noteBox.Selection.Select(p.ContentEnd, p.ContentEnd);
+                noteBox.CaretPosition = p.ContentEnd;
+            }
+            finally { slashMutating = false; }
+            // 合成修改期间 TextChanged 被跳过，这里补一次保存与撤销提交计时
+            lastText = RichText.GetText(noteBox.Document);
+            if (saveTimer != null) { saveTimer.Stop(); saveTimer.Start(); }
+            if (undoCommitTimer != null) { undoCommitTimer.Stop(); undoCommitTimer.Start(); }
+
+            Rect rect = new Rect(0, 0, 0, 20);
+            try
+            {
+                Rect cr = noteBox.CaretPosition.GetCharacterRect(LogicalDirection.Backward);
+                if (!cr.IsEmpty && cr.Height > 0) rect = cr;
+                else
+                {
+                    Rect pr = p.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+                    if (!pr.IsEmpty) rect = pr;
+                }
+            }
+            catch { }
+            slashPopup.PlacementTarget = noteBox;
+            slashPopup.PlacementRectangle = new Rect(rect.Left, rect.Bottom + 4, 0, 0);
+            slashPopup.HorizontalOffset = 0;
+            slashPopup.VerticalOffset = 0;
+            slashPopup.IsOpen = true;
+            return true;
+        }
+
+        private void NoteBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
+        {
+            if ((e.Text == "/" || e.Text == "／") && (Keyboard.Modifiers & (ModifierKeys.Control | ModifierKeys.Alt | ModifierKeys.Windows)) == 0)
+            {
+                // "/" 是普通 ASCII 输入，绝不可能是 IME 合成中：即使合成状态卡住也强制复位，确保能呼出菜单
+                imeComposing = false;
+                if (TryOpenSlashMenu()) e.Handled = true;
+            }
+        }
+
+        private void SlashItem_Click(object sender, RoutedEventArgs e)
+        {
+            var btn = sender as Button;
+            ExecuteSlashCommand(btn == null ? null : btn.CommandParameter as string);
+        }
+
+        private void ExecuteSlashCommand(string cmd)
+        {
+            if (string.IsNullOrEmpty(cmd)) { CloseSlashPopup(); return; }
+            Paragraph p = slashPara;
+            CloseSlashPopup();
+            if (p == null) return;
+            bool inDoc = false;
+            foreach (Block b in noteBox.Document.Blocks) if (b == p) { inDoc = true; break; }
+            if (!inDoc) return;
+
+            string txt = new TextRange(p.ContentStart, p.ContentEnd).Text;
+            if (txt.StartsWith("/")) RichText.ReplaceLeading(p, 1, "");
+            string tag = p.Tag as string;
+
+            if (cmd.Length == 2 && cmd[0] == 'h' && cmd[1] >= '1' && cmd[1] <= '4')
+            {
+                RichText.ApplyHeading(p, cmd[1] - '0');
+                noteBox.Selection.Select(p.ContentEnd, p.ContentEnd);
+                noteBox.CaretPosition = p.ContentEnd;
+            }
+            else if (cmd == "ol" || cmd == "ul")
+            {
+                string prefix = cmd == "ol" ? "1. " : "· ";
+                var afterText = new TextRange(p.ContentStart, p.ContentEnd).Text;
+                if (string.IsNullOrEmpty(afterText))
+                {
+                    p.Inlines.Clear();
+                    p.Inlines.Add(new Run(prefix));
+                }
+                else RichText.ReplaceLeading(p, 0, prefix);
+                noteBox.CaretPosition = CaretAtParagraphTextLength(p, prefix.Length);
+            }
+            else if (cmd == "hr")
+            {
+                Paragraph after = RichText.InsertParagraphAfter(noteBox.Document, p, "");
+                Paragraph hr = RichText.CreateDivider();
+                noteBox.Document.Blocks.InsertBefore(p, hr);
+                noteBox.Document.Blocks.Remove(p);
+                noteBox.CaretPosition = after.ContentStart;
+            }
+            else if (cmd == "table")
+            {
+                Table table = TableOps.CreateTable(3, 3);
+                Paragraph after = RichText.InsertParagraphAfter(noteBox.Document, p, "");
+                noteBox.Document.Blocks.InsertBefore(p, table);
+                noteBox.Document.Blocks.Remove(p);
+                FocusFirstCell(table);
+                _ = after;
+            }
+            else return;
+            MarkEdited();
+            UpdateTableBarVisibility();
+        }
+
+        private void UpdateTableBarVisibility()
+        {
+            if (tableBar == null || noteBox == null) return;
+            bool inTable = false;
+            try { inTable = TableOps.FindTableCell(noteBox.CaretPosition) != null; } catch { }
+            tableBar.Visibility = inTable ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private static void FocusFirstCell(Table table)
+        {
+            if (table == null) return;
+            foreach (TableRowGroup g in table.RowGroups)
+                foreach (TableRow r in g.Rows)
+                    foreach (TableCell c in r.Cells)
+                    {
+                        var p = TableOps.CellParagraph(c);
+                        if (p != null) { ((MainWindow)Application.Current.MainWindow)?.FocusCellParagraph(p, false); }
+                        return;
+                    }
+        }
+
+        private void FocusCellParagraph(Paragraph p, bool toEnd)
+        {
+            if (p == null || noteBox == null) return;
+            noteBox.Focus();
+            noteBox.Selection.Select(p.ContentStart, p.ContentStart);
+            noteBox.CaretPosition = toEnd ? p.ContentEnd : p.ContentStart;
+            UpdateTableBarVisibility();
+        }
+
+        private bool TryGetTableContext(out Table table, out TableCell cell)
+        {
+            table = null; cell = null;
+            try
+            {
+                cell = TableOps.FindTableCell(noteBox.CaretPosition);
+                if (cell != null) table = TableOps.FindTable(noteBox.CaretPosition);
+                if (table == null && !noteBox.Selection.IsEmpty)
+                {
+                    table = TableOps.FindTable(noteBox.Selection.Start);
+                    if (table != null) cell = TableOps.FindTableCell(noteBox.Selection.Start);
+                }
+            }
+            catch { }
+            return table != null && cell != null;
+        }
+
+        private static DependencyObject TableParentOf(DependencyObject d)
+        {
+            if (d == null) return null;
+            if (d is FrameworkContentElement fce) return fce.Parent;
+            if (d is FrameworkElement fe) return fe.Parent ?? VisualTreeHelper.GetParent(d);
+            if (d is Visual) return VisualTreeHelper.GetParent(d);
+            if (d is ContentElement ce)
+            {
+                var p = ContentOperations.GetParent(ce);
+                if (p != null) return p;
+                return (ce as FrameworkContentElement)?.Parent;
+            }
+            return LogicalTreeHelper.GetParent(d);
+        }
+
+        private static Table FindTableFromElement(DependencyObject d)
+        {
+            int guard = 0;
+            while (d != null && guard++ < 64)
+            {
+                if (d is Table t) return t;
+                d = TableParentOf(d);
+            }
+            return null;
+        }
+
+        private TableCell CellFromMousePoint(Point pt, out Table table)
+        {
+            table = null;
+            if (noteBox == null) return null;
+            try
+            {
+                // 用真实命中测试（InputHitTest）而不是 GetPositionFromPoint(pt, true)：
+                // snapToText=true 会在点在单元格边框/间隙/表格外时吸附到最近的文字位置，
+                // 拖选经过格线时就会把相邻行/列也算进来，造成 Windows 端「多合并」。
+                DependencyObject d = noteBox.InputHitTest(pt) as DependencyObject;
+                int guard = 0;
+                while (d != null && guard++ < 64)
+                {
+                    if (d is TableCell cell)
+                    {
+                        Table t = FindTableFromElement(cell);
+                        if (t == null) return null;
+                        table = t;
+                        return cell;
+                    }
+                    if (d is Table) return null;
+                    d = TableParentOf(d);
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private void NoteBox_CellSelMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            if (noteBox == null) return;
+            Table t; TableCell cell;
+            try { cell = CellFromMousePoint(e.GetPosition(noteBox), out t); } catch { return; }
+            if (cell == null || t == null)
+            {
+                // 点在表格外：取消按格选区（不影响普通文本编辑）
+                if (!_cellSelDragging) ClearCellSelection();
+                return;
+            }
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            if (shift && _cellSelAnchor != null && _cellSelTable == t)
+            {
+                _cellSelDragging = false;
+                UpdateCellSelectionRange(_cellSelAnchor, cell);
+                return;
+            }
+            _cellSelDragging = true;
+            _cellSelTable = t;
+            _cellSelAnchor = cell;
+            _cellSelHover = cell;
+            SetCellSelection(new[] { cell });
+        }
+
+        private void NoteBox_CellSelMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!_cellSelDragging || _cellSelTable == null || noteBox == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { _cellSelDragging = false; return; }
+            Table t; TableCell cell;
+            try { cell = CellFromMousePoint(e.GetPosition(noteBox), out t); } catch { return; }
+            if (cell == null || t != _cellSelTable) return;
+            if (!ReferenceEquals(cell, _cellSelHover))
+            {
+                _cellSelHover = cell;
+                UpdateCellSelectionRange(_cellSelAnchor, cell);
+            }
+        }
+
+        private void NoteBox_CellSelMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            _cellSelDragging = false;
+            _cellSelHover = null;
+        }
+
+        private void UpdateCellSelectionRange(TableCell anchor, TableCell focus)
+        {
+            if (anchor == null || focus == null || _cellSelTable == null) return;
+            try
+            {
+                var m = TableOps.Build(_cellSelTable);
+                var ca = TableOps.Find(m, anchor);
+                var cb = TableOps.Find(m, focus);
+                if (ca == null || cb == null) return;
+                int r0 = Math.Min(ca.Row, cb.Row);
+                int r1 = Math.Max(ca.Row + ca.RowSpan - 1, cb.Row + cb.RowSpan - 1);
+                int c0 = Math.Min(ca.Col, cb.Col);
+                int c1 = Math.Max(ca.Col + ca.ColSpan - 1, cb.Col + cb.ColSpan - 1);
+                var set = new List<TableCell>();
+                foreach (var cr in m.Cells)
+                {
+                    if (cr.Row <= r1 && cr.Row + cr.RowSpan - 1 >= r0 && cr.Col <= c1 && cr.Col + cr.ColSpan - 1 >= c0)
+                        set.Add(cr.Cell);
+                }
+                if (set.Count > 0) SetCellSelection(set);
+            }
+            catch { }
+        }
+
+        private void SetCellSelection(IEnumerable<TableCell> cells)
+        {
+            ClearCellSelectionVisualOnly();
+            _cellSelCells.Clear();
+            if (cells != null)
+                foreach (var c in cells) if (c != null) _cellSelCells.Add(c);
+            foreach (var c in _cellSelCells)
+            {
+                try { c.Background = CellSelHighlightBrush; } catch { }
+            }
+            UpdateTableBarVisibility();
+        }
+
+        private void ClearCellSelectionVisualOnly()
+        {
+            foreach (var c in _cellSelCells)
+            {
+                try { c.SetResourceReference(TableCell.BackgroundProperty, "TableCellBg"); } catch { }
+            }
+        }
+
+        private void ClearCellSelection()
+        {
+            ClearCellSelectionVisualOnly();
+            _cellSelCells.Clear();
+            _cellSelTable = null;
+            _cellSelAnchor = null;
+            _cellSelHover = null;
+            _cellSelDragging = false;
+        }
+
+        private void ResetCellSelectionTo(TableCell cell)
+        {
+            ClearCellSelection();
+            if (cell == null) return;
+            try
+            {
+                _cellSelTable = TableOps.FindTable(cell.ContentStart);
+                _cellSelAnchor = cell;
+                _cellSelHover = cell;
+                _cellSelCells.Add(cell);
+            }
+            catch { }
+        }
+
+        private void TableBtn_Click(object sender, RoutedEventArgs e) { InsertTableAtCaret(3, 3); }
+
+        private void InsertTableAtCaret(int rows, int cols)
+        {
+            Table table = TableOps.CreateTable(rows, cols);
+            TableCell host = TableOps.FindTableCell(noteBox.CaretPosition);
+            if (host != null)
+            {
+                Table hostTable = TableOps.FindTable(noteBox.CaretPosition);
+                if (hostTable != null)
+                {
+                    var after = new Paragraph();
+                    noteBox.Document.Blocks.InsertAfter(hostTable, table);
+                    noteBox.Document.Blocks.InsertAfter(table, after);
+                }
+                else
+                {
+                    noteBox.Document.Blocks.Add(table);
+                    noteBox.Document.Blocks.Add(new Paragraph());
+                }
+            }
+            else
+            {
+                Paragraph p = noteBox.CaretPosition.Paragraph;
+                if (p != null)
+                {
+                    bool empty = string.IsNullOrEmpty(new TextRange(p.ContentStart, p.ContentEnd).Text) && p.Tag == null;
+                    noteBox.Document.Blocks.InsertBefore(p, table);
+                    if (!empty)
+                    {
+                        var after = new Paragraph();
+                        noteBox.Document.Blocks.InsertAfter(p, after);
+                        // 非空行：表格插在当前行之后（而不是之前）
+                        noteBox.Document.Blocks.Remove(table);
+                        noteBox.Document.Blocks.InsertAfter(p, table);
+                        // after 原本紧跟在 p 后，现在需要挪到 table 后：先移除再插入
+                        noteBox.Document.Blocks.Remove(after);
+                        noteBox.Document.Blocks.InsertAfter(table, after);
+                    }
+                    // 空行：table 在 p 前，p 自然成为表格后的继续输入行
+                }
+                else
+                {
+                    noteBox.Document.Blocks.Add(table);
+                    noteBox.Document.Blocks.Add(new Paragraph());
+                }
+            }
+            FocusFirstCell(table);
+            MarkEdited();
+            UpdateTableBarVisibility();
+        }
+
+        private void TableMergeBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("merge"); }
+        private void TableRowAboveBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("rowAbove"); }
+        private void TableRowBelowBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("rowBelow"); }
+        private void TableColLeftBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("colLeft"); }
+        private void TableColRightBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("colRight"); }
+        private void TableDeleteRowBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("delRow"); }
+        private void TableDeleteColBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("delCol"); }
+        private void TableDeleteBtn_Click(object sender, RoutedEventArgs e) { ExecuteTableAction("delTable"); }
+
+        private void ExecuteTableAction(string act)
+        {
+            if (!TryGetTableContext(out Table table, out TableCell activeCell))
+            {
+                ShowToast("请先把光标放在表格内");
+                return;
+            }
+            var m = TableOps.Build(table);
+            if (m.Cells.Count == 0) return;
+            TableCellRef active = TableOps.Find(m, activeCell) ?? m.Cells[0];
+            TableCellRef focus = null;
+
+            if (act == "merge")
+            {
+                var refs = new List<TableCellRef>();
+                // 优先使用按格选区（与飞牛端一致）；只有在完全没有按格选区时才退回文本选区推断。
+                // 注意：一旦有按格选区（哪怕只选了一个格），绝不再退回 WPF 文本选区，否则格边界会吸附邻格导致多合并。
+                bool hasTracked = _cellSelTable == table && _cellSelCells.Count > 0;
+                if (hasTracked)
+                {
+                    foreach (var sc in _cellSelCells)
+                    {
+                        var cr = TableOps.Find(m, sc);
+                        if (cr != null && !refs.Contains(cr)) refs.Add(cr);
+                    }
+                }
+                else
+                {
+                    var selCells = TableOps.SelectedCells(m, noteBox.Selection);
+                    foreach (var sc in selCells)
+                    {
+                        var cr = TableOps.Find(m, sc);
+                        if (cr != null && !refs.Contains(cr)) refs.Add(cr);
+                    }
+                }
+                if (refs.Count < 2)
+                {
+                    ShowToast("请先拖选多个单元格，或按住 Shift 点选，再点合并");
+                    return;
+                }
+                focus = TableOps.Merge(m, refs);
+                if (focus == null) { ShowToast("合并失败，请重新选择单元格"); return; }
+                TableOps.Render(m);
+                ResetCellSelectionTo(focus.Cell);
+                ShowToast("已合并单元格");
+            }
+            else if (act == "rowAbove")
+            {
+                int at = active.Row;
+                TableOps.InsertRow(m, at);
+                TableOps.Render(m);
+                focus = TableOps.At(m, at, active.Col);
+            }
+            else if (act == "rowBelow")
+            {
+                int at = active.Row + active.RowSpan;
+                TableOps.InsertRow(m, at);
+                TableOps.Render(m);
+                focus = TableOps.At(m, at, active.Col);
+            }
+            else if (act == "colLeft")
+            {
+                int at = active.Col;
+                TableOps.InsertCol(m, at);
+                TableOps.Render(m);
+                focus = TableOps.At(m, active.Row, at);
+            }
+            else if (act == "colRight")
+            {
+                int at = active.Col + active.ColSpan;
+                TableOps.InsertCol(m, at);
+                TableOps.Render(m);
+                focus = TableOps.At(m, active.Row, at);
+            }
+            else if (act == "delRow")
+            {
+                int r = active.Row;
+                TableOps.DeleteRow(m, r);
+                if (m.Cells.Count == 0 || m.Rows <= 0) { RemoveTableAndPlaceCaret(table); return; }
+                TableOps.Render(m);
+                focus = TableOps.At(m, Math.Min(r, m.Rows - 1), Math.Min(active.Col, m.Cols - 1)) ?? m.Cells[0];
+            }
+            else if (act == "delCol")
+            {
+                int c = active.Col;
+                TableOps.DeleteCol(m, c);
+                if (m.Cells.Count == 0 || m.Cols <= 0) { RemoveTableAndPlaceCaret(table); return; }
+                TableOps.Render(m);
+                focus = TableOps.At(m, Math.Min(active.Row, m.Rows - 1), Math.Min(c, m.Cols - 1)) ?? m.Cells[0];
+            }
+            else if (act == "delTable")
+            {
+                RemoveTableAndPlaceCaret(table);
+                return;
+            }
+            else return;
+
+            if (focus != null)
+            {
+                var fp = TableOps.CellParagraph(focus.Cell);
+                FocusCellParagraph(fp, true);
+                ResetCellSelectionTo(focus.Cell);
+            }
+            MarkEdited();
+            UpdateTableBarVisibility();
+        }
+
+        private void RemoveTableAndPlaceCaret(Table table)
+        {
+            if (table == null || noteBox.Document == null) return;
+            var after = new Paragraph();
+            noteBox.Document.Blocks.InsertAfter(table, after);
+            noteBox.Document.Blocks.Remove(table);
+            noteBox.Focus();
+            noteBox.Selection.Select(after.ContentStart, after.ContentStart);
+            noteBox.CaretPosition = after.ContentStart;
+            MarkEdited();
+            UpdateTableBarVisibility();
         }
 
         /// <summary>格式变化后触发保存与撤销快照（ApplyPropertyValue 不一定触发 TextChanged）。</summary>
@@ -502,7 +1092,8 @@ namespace DailyNote
             currentKey = key;
             currentDate = Store.DateOfKey(key).Date;
             currentFile = Store.FilePathFor(cfg, key);
-            if (currentDate == DateTime.Today) Store.EnsureTodayFile(cfg, currentFile);
+            if (currentDate == DateTime.Today && !Store.EnsureTodayFile(cfg, currentFile) && !string.IsNullOrEmpty(Store.LastWriteError))
+                NotifyWriteBlocked();
 
             loadingFile = true;
             noteLocked = false; noteUnlocked = false; notePassword = null; noteCipher = "";
@@ -1729,11 +2320,14 @@ namespace DailyNote
                     RichText.ToHtml(noteBox.Document), RichText.GetText(noteBox.Document));
                 noteCipher = cipher;
                 Store.SaveLockedDocument(currentFile, cipher);
+                if (!string.IsNullOrEmpty(Store.LastWriteError)) { NotifyWriteBlocked(); return; }
                 lastHxUpdated = Store.HxUpdated(currentFile);
                 lastSavedSig = noteSig;
                 return;
             }
             Store.SaveDocument(currentFile, noteBox.Document);
+            // 写入被拦截（如 Windows Defender 受控文件夹访问）时明确提示，不再静默丢内容
+            if (!string.IsNullOrEmpty(Store.LastWriteError)) { NotifyWriteBlocked(); return; }
             Store.SaveCaret(cfg, currentKey, RichText.GetOffset(noteBox.Document, noteBox.CaretPosition));
             // 记录自己刚写入的时间戳，避免被下面的轮询误判为"对端改动"。
             lastHxUpdated = Store.HxUpdated(currentFile);
@@ -2318,6 +2912,39 @@ namespace DailyNote
             // IME 正在处理的按键（拼音、确认候选词）一律放行，绝不拦截或改写文本，
             // 否则会破坏 IME 内部状态导致闪退。
             if (e.Key == Key.ImeProcessed) return;
+            // 键盘操作（输入/方向/回车等）视为放弃按格选区，避免合并时误用旧选区
+            if (_cellSelCells.Count > 1)
+            {
+                var k = e.Key == Key.System ? e.SystemKey : e.Key;
+                bool modOnly = k == Key.LeftShift || k == Key.RightShift || k == Key.LeftCtrl || k == Key.RightCtrl
+                            || k == Key.LeftAlt || k == Key.RightAlt || k == Key.LWin || k == Key.RWin;
+                if (!modOnly) ClearCellSelection();
+            }
+
+            // 斜杠快捷菜单打开时优先处理导航 / 确认 / 取消
+            if (slashOpen)
+            {
+                if (e.Key == Key.Down || e.Key == Key.Up)
+                {
+                    e.Handled = true;
+                    EnsureSlashButtons();
+                    if (slashButtons.Count > 0)
+                    {
+                        slashIndex = (slashIndex + (e.Key == Key.Down ? 1 : slashButtons.Count - 1)) % slashButtons.Count;
+                        UpdateSlashSelection();
+                    }
+                    return;
+                }
+                if (e.Key == Key.Enter || e.Key == Key.Tab)
+                {
+                    e.Handled = true;
+                    EnsureSlashButtons();
+                    if (slashIndex >= 0 && slashIndex < slashButtons.Count)
+                        ExecuteSlashCommand(slashButtons[slashIndex].CommandParameter as string);
+                    return;
+                }
+                if (e.Key == Key.Escape) { e.Handled = true; CloseSlashPopup(); return; }
+            }
 
             // 自定义撤销/重做：优先于原生 Undo，避免原生栈被代码改写破坏后行为错乱。
             if (e.Key == Key.Z && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
@@ -2349,9 +2976,11 @@ namespace DailyNote
 
             if (e.Key == Key.Up || e.Key == Key.Down)
             {
-                // 合成期间 ↑/↓ 是输入法在选候选词，放行交还输入法。
+                // 合成的 ↑/↓ 是输入法在选候选词，放行交还输入法。
                 // 真正的首行↑/末行↓跳转由 NoteBox_KeyUp 兜底处理（IME 状态下 PreviewKeyDown 收到的是 ImeProcessed）。
                 if (imeComposing || e.Handled) return;
+                // 光标在表格内：上下键交给 WPF 在单元格与行之间导航
+                if (TableOps.FindTableCell(noteBox.CaretPosition) != null) return;
                 if (Keyboard.Modifiers == ModifierKeys.None)
                 {
                     DoNavigate(e.Key == Key.Up ? -1 : 1);
@@ -2371,7 +3000,63 @@ namespace DailyNote
 
             Paragraph para = noteBox.CaretPosition.Paragraph;
             if (para == null) return;
+
+            // 表格内回车：交还 WPF 在单元格内新建段落，不参与自动编号
+            if (TableOps.FindTableCell(noteBox.CaretPosition) != null) return;
+
+            // 标题 / 分割线回车：后面新建普通段落，光标移到新段
+            if (RichText.IsDivider(para) || RichText.IsHeading(para, out _))
+            {
+                Paragraph nextPlain;
+                if (RichText.IsDivider(para))
+                {
+                    nextPlain = RichText.InsertParagraphAfter(noteBox.Document, para, "");
+                    noteBox.CaretPosition = nextPlain.ContentStart;
+                }
+                else
+                {
+                    string hAfter = new TextRange(noteBox.CaretPosition, para.ContentEnd).Text;
+                    if (!string.IsNullOrEmpty(hAfter)) new TextRange(noteBox.CaretPosition, para.ContentEnd).Text = "";
+                    nextPlain = RichText.InsertParagraphAfter(noteBox.Document, para, "");
+                    if (!string.IsNullOrEmpty(hAfter)) new TextRange(nextPlain.ContentStart, nextPlain.ContentEnd).Text = hAfter;
+                    noteBox.CaretPosition = nextPlain.ContentStart;
+                }
+                e.Handled = true;
+                return;
+            }
+
             string lineText = new TextRange(para.ContentStart, para.ContentEnd).Text;
+
+            // 无序列表（· ）：回车自动续圆点；空圆点行再回车退出列表。
+            // 飞牛端写入的圆点行间隔可能是不换行空格(&nbsp;)，老数据也可能没有间隔空格，前缀长度都要兼容。
+            int bpLen = 0;
+            if (lineText.StartsWith("·"))
+                bpLen = (lineText.Length > 1 && (lineText[1] == ' ' || lineText[1] == '\u00a0')) ? 2 : 1;
+            if (bpLen > 0)
+            {
+                string beforeCaret = new TextRange(para.ContentStart, noteBox.CaretPosition).Text;
+                string afterCaret = new TextRange(noteBox.CaretPosition, para.ContentEnd).Text;
+                string bulletRest = lineText.Substring(bpLen);
+                if (string.IsNullOrWhiteSpace(bulletRest))
+                {
+                    RichText.ReplaceLeading(para, bpLen, "");
+                    noteBox.CaretPosition = para.ContentStart;
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(beforeCaret) && beforeCaret.Length < bpLen)
+                    {
+                        noteBox.CaretPosition = CaretAtParagraphTextLength(para, bpLen);
+                        afterCaret = new TextRange(noteBox.CaretPosition, para.ContentEnd).Text;
+                    }
+                    if (!string.IsNullOrEmpty(afterCaret)) new TextRange(noteBox.CaretPosition, para.ContentEnd).Text = "";
+                    Paragraph nextBullet = RichText.InsertParagraphAfter(noteBox.Document, para, "· " + afterCaret);
+                    noteBox.CaretPosition = CaretAtParagraphTextLength(nextBullet, 2);
+                }
+                e.Handled = true;
+                return;
+            }
+
             string prefix; bool exitList;
             if (!AutoNumber.TryGetNextPrefix(lineText, cfg.number_rules, out prefix, out exitList)) return;
 
@@ -2448,6 +3133,7 @@ namespace DailyNote
             if (navHandledInPreview) { navHandledInPreview = false; return; }
             // 仍处于输入法合成中时不处理（选词交还输入法）
             if (imeComposing) return;
+            if (TableOps.FindTableCell(noteBox.CaretPosition) != null) return;
             DoNavigate(e.Key == Key.Up ? -1 : 1);
         }
 
@@ -2490,6 +3176,21 @@ namespace DailyNote
             // InitializeComponent 期间给 RichTextBox 设 Document 也会触发本事件，
             // 此时 cfg/saveTimer 尚未初始化，直接返回，避免空引用。
             if (loadingFile || restoringUndo || saveTimer == null || cfg == null || noteBox.Document == null) return;
+            if (slashMutating) return;
+            // 斜杠菜单打开后若内容不再是单独的 "/"（用户继续输入/删掉斜杠），自动收起
+            if (slashOpen && (slashPara == null || new TextRange(slashPara.ContentStart, slashPara.ContentEnd).Text != "/"))
+                CloseSlashPopup();
+            // 输入法/软键盘路径下 PreviewTextInput 可能拿不到斜杠，文本变化后兜底识别
+            if (!slashOpen && !imeComposing && !suppressSync && TableOps.FindTableCell(noteBox.CaretPosition) == null)
+            {
+                Paragraph cp = noteBox.CaretPosition.Paragraph;
+                if (cp != null)
+                {
+                    string pt = new TextRange(cp.ContentStart, cp.ContentEnd).Text ?? "";
+                    pt = pt.Replace("\r", "").Replace("\n", "").Replace("\u200b", "").Replace("\ufeff", "");
+                    if (pt == "/" || pt == "／") TryOpenSlashMenu(true);
+                }
+            }
             string now = RichText.GetText(noteBox.Document);
 
             if (imeComposing)
@@ -2500,7 +3201,7 @@ namespace DailyNote
                 return;
             }
 
-            if (!suppressSync && now.Length < lastText.Length)
+            if (!suppressSync && now.Length < lastText.Length && TableOps.FindTableCell(noteBox.CaretPosition) == null)
             {
                 ApplyRenumberAll();
                 now = RichText.GetText(noteBox.Document);
@@ -2998,6 +3699,25 @@ namespace DailyNote
             if (data == null) return false;
             long stamp = DateTime.UtcNow.Ticks;
             if (stamp - _lastPasteStamp < TimeSpan.TicksPerMillisecond * 150) return false;
+            // 表格单元格内粘贴：只插入纯文本，避免把外部段落结构塞进单元格破坏表格
+            if (TableOps.FindTableCell(noteBox.CaretPosition) != null)
+            {
+                string cellText = "";
+                try
+                {
+                    if (data.GetDataPresent(DataFormats.UnicodeText)) cellText = data.GetData(DataFormats.UnicodeText) as string ?? "";
+                    if (string.IsNullOrEmpty(cellText) && data.GetDataPresent(DataFormats.Text)) cellText = data.GetData(DataFormats.Text) as string ?? "";
+                }
+                catch { }
+                cellText = cellText.Replace("\r\n", "\n").Replace('\r', '\n');
+                if (!string.IsNullOrEmpty(cellText))
+                {
+                    noteBox.Selection.Text = cellText;
+                    MarkEdited();
+                    UpdateTableBarVisibility();
+                }
+                return true;
+            }
             // Excel / WPS 多单元格或任意多行文本：优先按纯文本粘贴
             // （Excel 复制时剪贴板同时含 Bitmap，必须先判定表格文本，否则会被当成图片插入）
             try
@@ -3762,6 +4482,12 @@ namespace DailyNote
             pinBtn.Foreground = pinned
                 ? (Brush)Application.Current.Resources["BarText"]
                 : Brushes.Gray;
+            // 记忆置顶状态，取消置顶后重启不再默认置顶
+            if (cfg != null)
+            {
+                cfg.window_pinned = pinned;
+                Store.Save(cfg);
+            }
         }
 
         private void MinBtn_Click(object sender, RoutedEventArgs e)
@@ -3804,6 +4530,16 @@ namespace DailyNote
             // 真正退出走托盘右键菜单的「退出」。
             if (cfg.minimize_to_tray) HideToTray();
             else Close();
+        }
+
+        private DateTime lastWriteWarnAt = DateTime.MinValue;
+
+        /// <summary>数据目录写入失败（最常见：Windows 安全中心「受控文件夹访问」拦截了本程序）时提示一次。</summary>
+        private void NotifyWriteBlocked()
+        {
+            if (DateTime.Now - lastWriteWarnAt < TimeSpan.FromSeconds(60)) return;
+            lastWriteWarnAt = DateTime.Now;
+            ShowToast("无法写入数据目录：请在 Windows 安全中心 → 勒索软件防护 → 允许应用通过受控文件夹访问 中添加 每日速记");
         }
 
         private void ShowToast(string msg)
