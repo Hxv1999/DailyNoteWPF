@@ -3146,15 +3146,20 @@
       var share = d.share || '';
       $('curShareDir').textContent = share ? (share + '（文件名前缀：' + (d.share_prefix || ((d.creator || '') + '_')) + '）') : '未启用';
       $('curShareDir').title = share;
-      $('dataDirInput').value = d.share_base || '';
       var sel = $('dirSelect');
       sel.innerHTML = '<option value="">（不启用共享同步）</option>';
+      var found = false;
       (d.dirs || []).forEach(function (dir) {
         var opt = document.createElement('option');
         opt.value = dir; opt.textContent = dir;
-        if (dir === d.share_base) opt.selected = true;
+        if (dir === d.share_base) { opt.selected = true; found = true; }
         sel.appendChild(opt);
       });
+      if (d.share_base && !found) {
+        var cur = document.createElement('option');
+        cur.value = d.share_base; cur.textContent = d.share_base; cur.selected = true;
+        sel.appendChild(cur);
+      }
     });
     api('/api/access-key').then(function (k) {
       var el = $('curAccessKey');
@@ -3497,10 +3502,10 @@
     }
   }
   function applyDataDir(showToast) {
-    var p = $('dataDirInput').value.trim();
+    var p = ($('dirSelect').value || '').trim();
     return post('/api/data-dir', { path: p }).then(function (r) {
       if (!r || !r.ok) throw new Error((r && r.error) || '未知错误');
-      if (state.settings) state.settings.share_dir = p;
+      if (state.settings) state.settings.share_dir = r.share || p;
       if (showToast !== false) toast(p ? '共享同步文件夹已更新' : '已关闭共享同步');
       loadDataDir();
       state.dates = [];
@@ -3563,7 +3568,7 @@
     state.settings.default_font = $('defaultFont') ? $('defaultFont').value : '';
     // 数据目录也随「保存设置」一起提交：用户改了路径后习惯点底部的保存按钮，
     // 之前只保存主题/规则不提交目录，导致选了路径却不生效。
-    var dirP = $('dataDirInput').value.trim();
+    var dirP = ($('dirSelect').value || '').trim();
     post('/api/settings', state.settings).then(function () {
       if (dirP !== (state.settings.share_dir || '')) {
         return applyDataDir(false);
@@ -4779,7 +4784,6 @@
       var el = $(id);
       if (el) el.addEventListener('input', feedbackResetSubmitted);
     });
-    $('dirSelect').addEventListener('change', function () { $('dataDirInput').value = this.value; });
     document.querySelectorAll('#themeSeg button').forEach(function (b) {
       b.addEventListener('click', function () {
         document.querySelectorAll('#themeSeg button').forEach(function (x) { x.classList.remove('active'); });

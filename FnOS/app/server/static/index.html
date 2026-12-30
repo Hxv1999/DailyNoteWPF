@@ -433,10 +433,7 @@
             <label>共享文件夹</label>
             <select id="dirSelect"><option value="">（不启用共享同步）</option></select>
           </div>
-          <div class="set-row">
-            <label>或输入路径</label>
-            <input id="dataDirInput" type="text" placeholder="/vol1/1000/飞牛同步/每日速记" autocomplete="off">
-          </div>
+          <p class="set-tip" style="margin-top:6px">仅可选择飞牛「应用中心 → 本应用 → 权限」已授权的文件夹及其子目录，服务端会再次校验路径归属；不会在授权范围外创建目录。修改授权后重新打开设置页即可刷新列表。</p>
           <button id="applyDataDir" class="mini-btn">应用共享文件夹</button>
         </div>
         <div class="set-section">

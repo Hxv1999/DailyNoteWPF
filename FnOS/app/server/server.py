@@ -29,6 +29,7 @@ API:
 """
 import os
 import io
+import sys
 import gzip
 import json
 import re
@@ -80,7 +81,7 @@ def current_user_name():
 # 共享目录里的文件名前缀变成 HOUXU-CS_<日期>.hx，与正式包同账号的 HOUXU_<日期>.hx 区分开，
 # 避免测试飞牛与正式飞牛绑定同一飞牛账号、共用同一共享目录时同名文件互相覆盖冲突。
 APP_CREATOR_SUFFIX = ""
-APP_VERSION = "1.0.12"
+APP_VERSION = "1.0.13"
 FEEDBACK_DEFAULT_REPO = "Hxv1999/DailyNoteWPF"
 FEEDBACK_TYPES = {"bug": "问题反馈", "feature": "功能建议", "other": "其他"}
 
@@ -282,17 +283,16 @@ def private_dir():
 
 
 def _share_base():
-    """共享同步文件夹根目录（未配置或不可用返回空串）。"""
+    """共享同步文件夹根目录（仅限平台授权目录或已验证子目录；未配置/未授权返回空串）。"""
     s = load_settings()
-    p = s.get("share_dir") or s.get("data_dir") or ""
-    if not isinstance(p, str) or not p.strip():
+    p = s.get("share_dir") or ""
+    base = resolve_authorized_share_dir(p)
+    if not base:
         return ""
-    try:
-        base = os.path.abspath(p.strip())
-        os.makedirs(base, exist_ok=True)
-        return base
-    except Exception:
+    # 当前登录用户仍需对所选目录有读写权限；平台 ACL 接口不可用时回退到授权目录校验
+    if not user_acl_allows(base, need_write=True):
         return ""
+    return base
 
 
 def share_dir():
@@ -305,6 +305,36 @@ def shared_file_name(me, name):
     return safe_creator_dir(me) + "_" + name
 
 
+def _safe_shared_file(base, name):
+    """返回共享目录内的安全文件路径；拒绝路径穿越、符号链接与逃逸目标。"""
+    if not base or not isinstance(name, str) or not name or "\x00" in name:
+        return ""
+    if name in (".", "..") or "/" in name or "\\" in name or os.path.basename(name) != name:
+        return ""
+    p = os.path.join(base, name)
+    if os.path.islink(p):
+        return ""
+    try:
+        if os.path.dirname(os.path.realpath(p)) != base:
+            return ""
+    except Exception:
+        return ""
+    return p
+
+
+def _safe_shared_subdir(base, name):
+    """共享目录内的安全子目录路径；拒绝符号链接与逃逸目标。"""
+    p = _safe_shared_file(base, name)
+    if not p:
+        return ""
+    try:
+        if not os.path.isdir(p) or os.path.islink(p):
+            return ""
+    except Exception:
+        return ""
+    return p
+
+
 def _owned_shared_files(base, me):
     """扫描共享文件夹中属于当前账号前缀的 .hx，返回 {逻辑名: 物理路径}。"""
     prefix = safe_creator_dir(me) + "_"
@@ -315,25 +345,21 @@ def _owned_shared_files(base, me):
                 continue
             logical = fn[len(prefix):]
             if _hx_name_ok(logical):
-                out[logical] = os.path.join(base, fn)
+                p = _safe_shared_file(base, fn)
+                if p:
+                    out[logical] = p
     except Exception:
         pass
     return out
 
 
 def data_dir():
-    """实际读写目录：网关模式固定为账号专属目录；独立端口模式兼容旧的自选目录。"""
+    """实际读写目录：网关模式固定为账号专属目录；独立端口模式仅使用经授权校验的目录。"""
     if GATEWAY_MODE and current_user():
         return private_dir()
-    s = load_settings()
-    p = s.get("share_dir") or ""
-    if isinstance(p, str) and p.strip():
-        base = os.path.abspath(p.strip())
-        try:
-            os.makedirs(base, exist_ok=True)
-            return base
-        except Exception:
-            pass
+    base = _share_base()
+    if base:
+        return base
     return ROOT_DIR
 
 
@@ -660,7 +686,8 @@ def sync_share(force=False):
         if not force and st["ts"] and (now - st["ts"]) < 1.5:
             return
         os.makedirs(priv, exist_ok=True)
-        os.makedirs(base, exist_ok=True)
+        if not os.path.isdir(base):
+            return
         if not st["legacy"]:
             # 旧数据导入只做一次：用私有目录里的隐藏标记文件记住（重启后不再扫描旧目录）
             marker = os.path.join(priv, ".share_flat_" + hashlib.sha1(base.encode("utf-8")).hexdigest()[:8])
@@ -668,31 +695,38 @@ def sync_share(force=False):
                 st["legacy"] = True
             else:
                 # 1) 旧版「自选数据目录」实际写在 <base>/users/<hash>，一次性迁移回账号专属目录
-                old_scoped = os.path.join(base, "users", _safe_uid(uid))
-                if os.path.isdir(old_scoped) and os.path.abspath(old_scoped) != os.path.abspath(priv):
+                users_dir = _safe_shared_subdir(base, "users")
+                old_scoped = _safe_shared_subdir(users_dir, _safe_uid(uid)) if users_dir else ""
+                if old_scoped and os.path.abspath(old_scoped) != os.path.abspath(priv):
                     try:
                         for name in sorted(os.listdir(old_scoped)):
-                            if _hx_name_ok(name):
-                                src = os.path.join(old_scoped, name)
-                                d = hx_decode(src)
-                                if isinstance(d, dict) and _owned_ok(d, me):
-                                    _import_one(src, name, priv, me)
-                                    os.remove(src)
-                                    _hx_invalidate(src)
+                            if not _hx_name_ok(name):
+                                continue
+                            src = _safe_shared_file(old_scoped, name)
+                            if not src:
+                                continue
+                            d = hx_decode(src)
+                            if isinstance(d, dict) and _owned_ok(d, me):
+                                _import_one(src, name, priv, me)
+                                os.remove(src)
+                                _hx_invalidate(src)
                     except Exception:
                         pass
                 # 2) 1.0.9-13/14 的旧布局 <base>/<用户名>/*.hx：合并进账号目录后删除旧子目录文件
-                old_user_dir = os.path.join(base, safe_creator_dir(me))
-                if os.path.isdir(old_user_dir):
+                old_user_dir = _safe_shared_subdir(base, safe_creator_dir(me))
+                if old_user_dir:
                     try:
                         for name in sorted(os.listdir(old_user_dir)):
-                            if _hx_name_ok(name):
-                                src = os.path.join(old_user_dir, name)
-                                d = hx_decode(src)
-                                if isinstance(d, dict) and _owned_ok(d, me):
-                                    _import_one(src, name, priv, me)
-                                    os.remove(src)
-                                    _hx_invalidate(src)
+                            if not _hx_name_ok(name):
+                                continue
+                            src = _safe_shared_file(old_user_dir, name)
+                            if not src:
+                                continue
+                            d = hx_decode(src)
+                            if isinstance(d, dict) and _owned_ok(d, me):
+                                _import_one(src, name, priv, me)
+                                os.remove(src)
+                                _hx_invalidate(src)
                         try:
                             os.rmdir(old_user_dir)
                         except Exception:
@@ -704,7 +738,10 @@ def sync_share(force=False):
                     for name in sorted(os.listdir(base)):
                         if not _hx_name_ok(name):
                             continue
-                        _import_one(os.path.join(base, name), name, priv, me)
+                        src = _safe_shared_file(base, name)
+                        if not src:
+                            continue
+                        _import_one(src, name, priv, me)
                 except Exception:
                     pass
                 try:
@@ -726,7 +763,9 @@ def sync_share(force=False):
         new_snap = {}
         for name in sorted(names):
             p = os.path.join(priv, name)
-            t = shared.get(name) or os.path.join(base, shared_file_name(me, name))
+            t = shared.get(name) or _safe_shared_file(base, shared_file_name(me, name))
+            if not t:
+                continue
             sig = (_stat_sig(p), _stat_sig(t))
             if old_snap.get(name) == sig:
                 new_snap[name] = sig
@@ -754,8 +793,12 @@ def delete_shared_note(key):
     base = _share_base()
     if not base or not NOTE_KEY_RE.match(key or ""):
         return
+    if not user_acl_allows(base, need_write=False, need_delete=True):
+        return
     me = current_creator()
-    p = os.path.join(base, shared_file_name(me, key + ".hx"))
+    p = _safe_shared_file(base, shared_file_name(me, key + ".hx"))
+    if not p:
+        return
     try:
         if os.path.isfile(p):
             d = hx_decode(p)
@@ -1356,49 +1399,233 @@ def read_note(date):
     return {"html": "", "text": "", "updated": "", "locked": False, "cipher": ""}
 
 
+TRIM_API_SOCKET = os.environ.get("NOTE_TRIM_API_SOCKET", "/var/run/trim_open_gateway_apiscope.socket")
+_auth_roots_cache = {"ts": 0.0, "paths": []}
+_auth_roots_lock = threading.Lock()
+_acl_cache = {}
+_acl_lock = threading.Lock()
+
+
+def _trim_api(req, data=None):
+    """调用 fnOS 开放后端 API（Unix Socket）；接口不可用时返回 None。"""
+    if not GATEWAY_MODE:
+        return None
+    token = os.environ.get("TRIM_API_TOKEN", "").strip()
+    sock_path = TRIM_API_SOCKET
+    if not token or not sock_path or not os.path.exists(sock_path):
+        return None
+    try:
+        import http.client
+
+        class _UnixHTTPConnection(http.client.HTTPConnection):
+            def connect(self):
+                self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.sock.settimeout(self.timeout)
+                self.sock.connect(sock_path)
+
+        payload = json.dumps({
+            "reqId": secrets.token_hex(8),
+            "req": req,
+            "appName": os.environ.get("TRIM_APPNAME", "dailynote"),
+            "data": data if isinstance(data, dict) else {},
+        }, ensure_ascii=False).encode("utf-8")
+        conn = _UnixHTTPConnection("localhost", timeout=2)
+        conn.request("POST", "/api/v1/trimapp", body=payload, headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token,
+        })
+        resp = conn.getresponse()
+        raw = resp.read().decode("utf-8", "replace")
+        conn.close()
+        if resp.status != 200:
+            return None
+        obj = json.loads(raw)
+        if not isinstance(obj, dict) or obj.get("code") != 0:
+            return None
+        return obj.get("data")
+    except Exception:
+        return None
+
+
+def _invalidate_authorized_cache():
+    with _auth_roots_lock:
+        _auth_roots_cache["ts"] = 0.0
+        _auth_roots_cache["paths"] = []
+
+
 def authorized_dirs():
-    """fnOS 通过环境变量注入的、用户已授权的共享文件夹路径（冒号分隔）。"""
+    """平台已授权给本应用的目录（只接受实际存在的绝对目录，规范化去重）。
+
+    优先使用 fnOS 开放后端 API 查询应用共享授权路径；旧版本或无 API 时回退到
+    fnOS 注入的 TRIM_DATA_ACCESSIBLE_PATHS / TRIM_DATA_SHARE_PATHS 环境变量。
+    """
+    now = time.monotonic()
+    with _auth_roots_lock:
+        if _auth_roots_cache["ts"] and (now - _auth_roots_cache["ts"]) < 2.0:
+            return list(_auth_roots_cache["paths"])
+
+    api_data = _trim_api("trim.file.getSharedAccessibleFolders", {})
+    raw_paths = None
+    if isinstance(api_data, dict) and isinstance(api_data.get("paths"), list):
+        raw_paths = api_data.get("paths")
+    if raw_paths is None:
+        raw_paths = []
+        for key in ("NOTE_ACCESSIBLE_DIRS", "NOTE_DATA_SHARE_PATHS"):
+            raw = os.environ.get(key, "") or ""
+            # os.pathsep：飞牛 Linux 为冒号，本地 Windows 为分号（避免切开 C: 盘符）
+            raw_paths.extend(raw.split(os.pathsep))
+
     out = []
-    for key in ("NOTE_ACCESSIBLE_DIRS", "NOTE_DATA_SHARE_PATHS"):
-        raw = os.environ.get(key, "") or ""
-        # os.pathsep：飞牛 Linux 为冒号，本地 Windows 为分号（避免切开 C: 盘符）
-        for p in raw.split(os.pathsep):
-            p = p.strip()
-            if p and os.path.isdir(p):
-                out.append(p)
+    for p in raw_paths:
+        if not isinstance(p, str):
+            continue
+        p = p.strip()
+        if not p or "\x00" in p or not os.path.isabs(p):
+            continue
+        try:
+            real = os.path.realpath(p)
+        except Exception:
+            continue
+        # 不允许把文件系统根目录当作共享目录
+        if real == os.path.sep or not os.path.dirname(real.rstrip(os.path.sep)):
+            continue
+        if not os.path.isdir(real):
+            continue
+        if _is_scoped_path(real):
+            continue
+        if real not in out:
+            out.append(real)
+
+    with _auth_roots_lock:
+        _auth_roots_cache["ts"] = time.monotonic()
+        _auth_roots_cache["paths"] = list(out)
     return out
 
 
+def _normalize_allowed_dir(raw, roots=None):
+    """规范化并校验目录位于平台授权目录内，返回真实路径；未授权返回 None。"""
+    if not isinstance(raw, str):
+        return None
+    p = raw.strip()
+    if not p or "\x00" in p or not os.path.isabs(p):
+        return None
+    # 显式拒绝 .. 穿越（即使最终位于授权目录内也不接受）
+    if any(part == ".." for part in p.replace("\\", "/").split("/")):
+        return None
+    try:
+        real = os.path.realpath(p)
+    except Exception:
+        return None
+    if not os.path.isdir(real):
+        return None
+    if _is_scoped_path(real):
+        return None
+    if roots is None:
+        roots = authorized_dirs()
+    for root in roots:
+        try:
+            if os.path.commonpath([root, real]) == root:
+                return real
+        except Exception:
+            continue
+    return None
+
+
+def resolve_authorized_share_dir(raw):
+    """共享同步目录校验：必须是平台已授权目录本身或经验证的子目录。"""
+    return _normalize_allowed_dir(raw)
+
+
+def current_uid_int():
+    try:
+        v = int(str(current_user() or "").strip())
+        return v if v > 0 else None
+    except Exception:
+        return None
+
+
+def _user_acl_check(path, need_write=True, need_delete=False):
+    """调用平台文件 ACL 检查当前登录用户权限；API 不可用返回 None。"""
+    if not GATEWAY_MODE or not current_user():
+        return None
+    uid = current_uid_int()
+    if uid is None:
+        return None
+    data = _trim_api("trim.file.checkUserACL", {"uid": uid, "path": path})
+    if isinstance(data, list) and data and isinstance(data[0], dict):
+        item = data[0]
+        readable = bool(item.get("readable"))
+        writable = bool(item.get("writable"))
+        deletable = bool(item.get("deletable"))
+        return readable and (writable if need_write else True) and (deletable if need_delete else True)
+    return None
+
+
+def user_acl_allows(path, need_write=True, need_delete=False):
+    """当前用户是否可访问共享目录；平台未提供 ACL API 时回退到目录授权校验。"""
+    if not GATEWAY_MODE or not current_user():
+        return True
+    uid = current_user()
+    key = (uid, path, bool(need_write), bool(need_delete))
+    now = time.monotonic()
+    with _acl_lock:
+        hit = _acl_cache.get(key)
+        if hit and hit[0] > now:
+            val = hit[1]
+            return True if val is None else bool(val)
+    val = _user_acl_check(path, need_write=need_write, need_delete=need_delete)
+    with _acl_lock:
+        _acl_cache[key] = (now + 3.0, val)
+    return True if val is None else bool(val)
+
+
+def _invalidate_acl_cache():
+    with _acl_lock:
+        _acl_cache.clear()
+
+
 def available_dirs():
-    """列出可供选择的笔记目录：用户授权目录本身 + 其下的子目录 + ROOT_DIR 子目录。"""
+    """列出可供选择的共享目录：平台授权目录本身 + 其下经验证的子目录。"""
     dirs = []
 
     def add(p):
         if p and p not in dirs:
             dirs.append(p)
 
-    # 已授权的共享文件夹本身（用户最常想选的就是它）
-    for p in authorized_dirs():
-        add(p)
-    # 授权文件夹下的一级子目录（方便直接选到里面的笔记文件夹）
-    for p in authorized_dirs():
-        try:
-            for name in sorted(os.listdir(p)):
-                fp = os.path.join(p, name)
-                if os.path.isdir(fp) and not name.startswith(".") and name != "users":
-                    add(fp)
-        except Exception:
-            pass
-    # 默认挂载目录的子目录（跳过按账号隔离的 users 目录）
-    try:
-        for name in sorted(os.listdir(ROOT_DIR)):
-            if name == "users":
-                continue
-            fp = os.path.join(ROOT_DIR, name)
-            if os.path.isdir(fp) and not name.startswith("."):
-                add(fp)
-    except Exception:
-        pass
+    roots = authorized_dirs()
+    for root in roots:
+        add(root)
+        # 最多向下扫描两层子目录，跳过符号链接与隐藏/系统目录，全部校验真实路径归属
+        level = [root]
+        for _depth in range(2):
+            nxt = []
+            for cur in level:
+                if len(dirs) >= 200:
+                    break
+                try:
+                    with os.scandir(cur) as it:
+                        entries = sorted(it, key=lambda e: e.name)
+                    for ent in entries:
+                        if len(dirs) >= 200:
+                            break
+                        name = ent.name
+                        if name.startswith(".") or name in ("@eaDir", "#recycle"):
+                            continue
+                        try:
+                            if not ent.is_dir(follow_symlinks=False):
+                                continue
+                        except OSError:
+                            continue
+                        fp = os.path.join(cur, name)
+                        real = _normalize_allowed_dir(fp, roots)
+                        if real and real not in dirs:
+                            add(real)
+                            nxt.append(real)
+                except Exception:
+                    pass
+            level = nxt
+            if not level:
+                break
     return dirs
 
 
@@ -1419,7 +1646,7 @@ def write_json(path, obj):
 
 
 def _normalize_settings(raw):
-    """整理设置：旧版自选数据目录 data_dir 迁移为共享同步目录 share_dir。"""
+    """整理设置：旧版 data_dir 仅在位于平台授权目录内时迁移为共享目录；清除非法路径。"""
     s = dict(raw) if isinstance(raw, dict) else {}
     legacy = s.get("data_dir")
     if not s.get("share_dir") and isinstance(legacy, str) and legacy.strip():
@@ -1428,6 +1655,8 @@ def _normalize_settings(raw):
     s.pop("data_dir", None)
     merged = dict(DEFAULT_SETTINGS)
     merged.update(s)
+    sd = merged.get("share_dir")
+    merged["share_dir"] = (resolve_authorized_share_dir(sd) or "") if sd else ""
     return merged
 
 
@@ -1802,9 +2031,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "DailyNoteWeb/1.0"
 
     def log_message(self, fmt, *args):
-        # 精简日志，只记录错误
+        # 精简日志，只记录错误；网关 Unix Socket 的 client_address 为空字符串，
+        # 不能走默认 address_string()，否则 4xx/5xx 响应会因日志异常被中断。
         if args and str(args[1]).startswith(("4", "5")):
-            super().log_message(fmt, *args)
+            try:
+                addr = self.client_address[0] if self.client_address else "-"
+                sys.stderr.write("%s - - [%s] %s\n" % (
+                    addr or "-", self.log_date_time_string(), fmt % args))
+            except Exception:
+                pass
 
     def _send(self, code, body, content_type="application/json; charset=utf-8", extra_headers=None):
         if isinstance(body, (dict, list)):
@@ -1926,18 +2161,21 @@ class Handler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/data-dir":
+            _invalidate_authorized_cache()
+            _invalidate_acl_cache()
             s = load_settings()
+            share = share_dir() or ""
             return self._send(200, {
                 "current": data_dir(),
                 "private": data_dir(),
-                "base": s.get("share_dir", "") or "",
-                "share_base": s.get("share_dir", "") or "",
-                "share": share_dir() or "",
+                "base": share,
+                "share_base": share,
+                "share": share,
                 "share_prefix": (safe_creator_dir(current_creator()) + "_") if GATEWAY_MODE else "",
                 "creator": current_creator(),
                 "scoped": bool(GATEWAY_MODE and current_user()),
                 "root": ROOT_DIR,
-                "path": s.get("share_dir", "") or "",
+                "path": share,
                 "dirs": available_dirs(),
             })
 
@@ -2164,7 +2402,10 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict):
                 return self._send(400, {"error": "invalid settings"})
             merged = load_settings()
-            merged.update(body)
+            # share_dir 只能通过 /api/data-dir 经平台授权目录校验后修改，禁止由此接口绕过
+            incoming = {k: v for k, v in body.items()
+                        if k in DEFAULT_SETTINGS and k not in ("share_dir", "data_dir")}
+            merged.update(incoming)
             merged = _normalize_settings(merged)
             try:
                 am = int(merged.get("autolock_minutes", 5))
@@ -2183,13 +2424,17 @@ class Handler(BaseHTTPRequestHandler):
             p = p.strip()
             if p:
                 if not os.path.isabs(p):
-                    return self._send(400, {"error": "path must be absolute"})
+                    return self._send(400, {"error": "共享文件夹必须是平台授权目录下的绝对路径"})
                 if _is_scoped_path(p):
-                    return self._send(400, {"error": "共享文件夹不能选在账号隔离的 users 子目录中"})
-                try:
-                    os.makedirs(p, exist_ok=True)
-                except Exception as ex:
-                    return self._send(400, {"error": "cannot create: " + str(ex)})
+                    return self._send(403, {"error": "共享文件夹不能选在账号隔离的 users 子目录中"})
+                _invalidate_authorized_cache()
+                _invalidate_acl_cache()
+                real = resolve_authorized_share_dir(p)
+                if not real:
+                    return self._send(403, {"error": "未授权路径：只能选择飞牛已授权目录或其子目录，且目录需已存在"})
+                if not user_acl_allows(real, need_write=True):
+                    return self._send(403, {"error": "当前账号无权读写该共享文件夹"})
+                p = real
             s = load_settings()
             s["share_dir"] = p
             s.pop("data_dir", None)
