@@ -24,8 +24,39 @@ namespace DailyNote
         public override string ToString() { return Display; }
     }
 
+    /// <summary>可对 RowDefinition.Height（GridLength）做平滑插值的动画，用于分区展开 / 收起的行高过渡。</summary>
+    public class GridLengthAnimation : AnimationTimeline
+    {
+        public static readonly DependencyProperty FromProperty = DependencyProperty.Register(
+            nameof(From), typeof(GridLength), typeof(GridLengthAnimation), new PropertyMetadata(new GridLength(0, GridUnitType.Pixel)));
+        public static readonly DependencyProperty ToProperty = DependencyProperty.Register(
+            nameof(To), typeof(GridLength), typeof(GridLengthAnimation), new PropertyMetadata(new GridLength(0, GridUnitType.Pixel)));
+        public static readonly DependencyProperty EasingFunctionProperty = DependencyProperty.Register(
+            nameof(EasingFunction), typeof(IEasingFunction), typeof(GridLengthAnimation), new PropertyMetadata(null));
+
+        public GridLength From { get { return (GridLength)GetValue(FromProperty); } set { SetValue(FromProperty, value); } }
+        public GridLength To { get { return (GridLength)GetValue(ToProperty); } set { SetValue(ToProperty, value); } }
+        public IEasingFunction EasingFunction { get { return (IEasingFunction)GetValue(EasingFunctionProperty); } set { SetValue(EasingFunctionProperty, value); } }
+
+        public override Type TargetPropertyType { get { return typeof(GridLength); } }
+        protected override Freezable CreateInstanceCore() { return new GridLengthAnimation(); }
+
+        public override object GetCurrentValue(object defaultOriginValue, object defaultDestinationValue, AnimationClock animationClock)
+        {
+            double progress = animationClock != null && animationClock.CurrentProgress.HasValue ? animationClock.CurrentProgress.Value : 0.0;
+            var ease = EasingFunction;
+            if (ease != null) progress = ease.Ease(progress);
+            double from = From.Value;
+            double to = To.Value;
+            return new GridLength(from + (to - from) * progress, GridUnitType.Pixel);
+        }
+    }
+
     public partial class MainWindow : Window
     {
+        private int navSectionLayoutAnimVersion;
+        private bool navSectionRowsAnimating;
+        private DispatcherTimer navSectionLayoutTimer;
         private Store.Settings cfg;
         private DispatcherTimer saveTimer;
         private DispatcherTimer dayTimer;
@@ -72,7 +103,23 @@ namespace DailyNote
         // 打开加密速记/便签时自动弹出密码框的防重入标志
         private bool autoUnlockPrompting;
         private bool navCollapsed;
-        private const double NavExpandedWidth = 186;
+        private const double NavDefaultWidth = 186;
+        private const double NavMinWidth = 160;
+        private const double NavMaxWidth = 460;
+        private double navWidth = NavDefaultWidth;
+        private bool navResizeTracking;
+        private bool navResizeMoved;
+        private Point navResizeStart;
+        private double navResizeStartWidth;
+        private bool suppressNavToggle;
+        private string navSectionOrder = "date,sticky,todo";
+        private bool navSectionDragTracking;
+        private bool navSectionDragMoved;
+        private Point navSectionDragStart;
+        private Grid navSectionDragItem;
+        private TranslateTransform navSectionDragTransform;
+        private double navSectionDragGrabOffset;
+        private double navSectionDragDesiredTop;
         private bool dateSectionCollapsed;
         private bool stickySectionCollapsed;
         private int filterYear;
@@ -148,6 +195,8 @@ namespace DailyNote
             }
             ApplyDefaultFont();
             RestoreWindowBounds();
+            InitNavWidth();
+            InitNavSectionOrder();
             ShowInTaskbar = true;
             InitTray();
 
@@ -1331,17 +1380,188 @@ namespace DailyNote
             dateSectionCollapsed = !dateSectionCollapsed;
             dateToggleBtn.Content = dateSectionCollapsed ? "▸" : "▾";
             dateToggleBtn.ToolTip = dateSectionCollapsed ? "展开速记笔记" : "收起速记笔记";
-            AnimateScrollViewerHeight(dateScroll, dateSectionCollapsed);
-            UpdateSectionDivider();
+            ApplySectionCollapsedStates();
         }
 
         private void StickyToggleBtn_Click(object sender, RoutedEventArgs e)
         {
             stickySectionCollapsed = !stickySectionCollapsed;
             stickyToggleBtn.Content = stickySectionCollapsed ? "▸" : "▾";
-            stickyToggleBtn.ToolTip = stickySectionCollapsed ? "展开便签" : "收起便签";
-            AnimateScrollViewerHeight(stickyScroll, stickySectionCollapsed);
-            UpdateSectionDivider();
+            stickyToggleBtn.ToolTip = stickySectionCollapsed ? "展开便签笔记" : "收起便签笔记";
+            ApplySectionCollapsedStates();
+        }
+
+        /// <summary>某个分区当前是否处于收起状态。</summary>
+        private bool IsSectionCollapsed(Grid section)
+        {
+            if (ReferenceEquals(section, dateSection)) return dateSectionCollapsed;
+            if (ReferenceEquals(section, stickySection)) return stickySectionCollapsed;
+            if (ReferenceEquals(section, todoSection)) return todoSectionCollapsed;
+            return false;
+        }
+
+        /// <summary>
+        /// 按展开 / 收起状态分配三个导航分区的行高：
+        /// 展开的分区使用星号行均分剩余高度（全部展开各占 1/3；收起一个其余两个平分；收起两个剩余一个占满），
+        /// 收起的分区使用 Auto 行只保留分组标题，三个分组标题始终可见。
+        /// </summary>
+        private void ApplySectionRowHeights()
+        {
+            if (listArea == null) return;
+            // 若正处于展开 / 收起动画中，先终止动画并按最终状态定位，避免行高被旧动画覆盖
+            if (navSectionRowsAnimating)
+            {
+                navSectionRowsAnimating = false;
+                navSectionLayoutAnimVersion++;
+                if (navSectionLayoutTimer != null) navSectionLayoutTimer.Stop();
+                SetSectionContentByState(dateScroll, dateSectionCollapsed);
+                SetSectionContentByState(stickyScroll, stickySectionCollapsed);
+                SetSectionContentByState(todoScroll, todoSectionCollapsed);
+            }
+            for (int i = 0; i < listArea.RowDefinitions.Count; i++)
+            {
+                bool collapsed = false;
+                if (i < listArea.Children.Count && listArea.Children[i] is Grid sec)
+                    collapsed = IsSectionCollapsed(sec);
+                var row = listArea.RowDefinitions[i];
+                row.BeginAnimation(RowDefinition.HeightProperty, null);
+                row.Height = collapsed ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            }
+        }
+
+        private ScrollViewer NavScrollForSection(Grid sec)
+        {
+            if (ReferenceEquals(sec, dateSection)) return dateScroll;
+            if (ReferenceEquals(sec, stickySection)) return stickyScroll;
+            if (ReferenceEquals(sec, todoSection)) return todoScroll;
+            return null;
+        }
+
+        private static void SetSectionContentByState(ScrollViewer sv, bool collapsed)
+        {
+            if (sv == null) return;
+            sv.BeginAnimation(FrameworkElement.HeightProperty, null);
+            sv.Height = double.NaN;
+            sv.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        /// <summary>同步各分区展开 / 收起状态，并用行高动画平滑过渡（其余分区自动平分高度变化）。</summary>
+        private void ApplySectionCollapsedStates()
+        {
+            AnimateSectionLayout();
+        }
+
+        private double SectionHeaderHeight(Grid sec)
+        {
+            if (sec == null) return 0;
+            double h = 0;
+            if (sec.RowDefinitions.Count >= 2)
+                h = sec.RowDefinitions[0].ActualHeight + sec.RowDefinitions[1].ActualHeight;
+            if (h <= 0) h = 34;
+            return h;
+        }
+
+        /// <summary>
+        /// 展开 / 收起分区时的平滑高度动画：三个分区行高从当前实际像素高度过渡到目标高度，
+        /// 动画结束后再恢复为星号行 / Auto 行，保证窗口缩放仍能正确均分。
+        /// </summary>
+        private void AnimateSectionLayout()
+        {
+            if (listArea == null) return;
+            navSectionLayoutAnimVersion++;
+            int version = navSectionLayoutAnimVersion;
+            var rows = listArea.RowDefinitions;
+            if (rows.Count < 3 || listArea.Children.Count < 3 || listArea.ActualHeight <= 0)
+            {
+                FinishSectionLayoutAnimation(version);
+                return;
+            }
+            double[] from = new double[3];
+            double sumFrom = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                from[i] = rows[i].ActualHeight;
+                sumFrom += from[i];
+            }
+            // 可用总高度必须取侧栏实际高度：全部分组收起时各行是 Auto，实际行高之和会小于侧栏高度，
+            // 此时若用行高之和计算目标高度，展开动画会先算成很小的高度、结束后再跳满，出现卡顿感。
+            double total = listArea.ActualHeight;
+            if (total <= 0.5) total = sumFrom;
+            if (total <= 0.5)
+            {
+                FinishSectionLayoutAnimation(version);
+                return;
+            }
+            // 展开分区立即显示内容；收起分区在动画期间保留内容做裁切过渡，结束后再隐藏
+            for (int i = 0; i < 3; i++)
+            {
+                var sec = listArea.Children[i] as Grid;
+                var sv = NavScrollForSection(sec);
+                if (sv == null) continue;
+                sv.BeginAnimation(FrameworkElement.HeightProperty, null);
+                sv.Height = double.NaN;
+                if (!IsSectionCollapsed(sec)) sv.Visibility = Visibility.Visible;
+            }
+            double sumCollapsed = 0;
+            int expandedCount = 0;
+            double[] headerH = new double[3];
+            for (int i = 0; i < 3; i++)
+            {
+                var sec = listArea.Children[i] as Grid;
+                headerH[i] = SectionHeaderHeight(sec);
+                if (sec != null && IsSectionCollapsed(sec)) sumCollapsed += headerH[i];
+                else expandedCount++;
+            }
+            double expandedTarget = expandedCount > 0 ? Math.Max(0, (total - sumCollapsed) / expandedCount) : 0;
+            for (int i = 0; i < 3; i++)
+            {
+                var sec = listArea.Children[i] as Grid;
+                bool collapsed = sec != null && IsSectionCollapsed(sec);
+                double to = collapsed ? headerH[i] : expandedTarget;
+                if (to < 0) to = 0;
+                var row = rows[i];
+                row.BeginAnimation(RowDefinition.HeightProperty, null);
+                row.Height = new GridLength(from[i], GridUnitType.Pixel);
+                if (Math.Abs(from[i] - to) < 0.5) continue;
+                var anim = new GridLengthAnimation
+                {
+                    From = new GridLength(from[i], GridUnitType.Pixel),
+                    To = new GridLength(to, GridUnitType.Pixel),
+                    Duration = TimeSpan.FromMilliseconds(260),
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                row.BeginAnimation(RowDefinition.HeightProperty, anim);
+            }
+            navSectionRowsAnimating = true;
+            if (navSectionLayoutTimer == null)
+            {
+                navSectionLayoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(285) };
+                navSectionLayoutTimer.Tick += (s, e) =>
+                {
+                    navSectionLayoutTimer.Stop();
+                    FinishSectionLayoutAnimation(navSectionLayoutAnimVersion);
+                };
+            }
+            navSectionLayoutTimer.Stop();
+            navSectionLayoutTimer.Start();
+        }
+
+        private void FinishSectionLayoutAnimation(int version)
+        {
+            if (version != navSectionLayoutAnimVersion || listArea == null) return;
+            navSectionRowsAnimating = false;
+            for (int i = 0; i < listArea.RowDefinitions.Count; i++)
+            {
+                bool collapsed = false;
+                if (i < listArea.Children.Count && listArea.Children[i] is Grid sec)
+                    collapsed = IsSectionCollapsed(sec);
+                var row = listArea.RowDefinitions[i];
+                row.BeginAnimation(RowDefinition.HeightProperty, null);
+                row.Height = collapsed ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+            }
+            SetSectionContentByState(dateScroll, dateSectionCollapsed);
+            SetSectionContentByState(stickyScroll, stickySectionCollapsed);
+            SetSectionContentByState(todoScroll, todoSectionCollapsed);
         }
 
         /// <summary>
@@ -1385,15 +1605,12 @@ namespace DailyNote
             sv.BeginAnimation(FrameworkElement.HeightProperty, anim);
         }
 
-        /// <summary>速记笔记最多占列表区一半高度，超出部分独立滚动。</summary>
+        /// <summary>列表在各自分区内部的滚动区滚动，不再固定限高；侧栏剩余高度由三个分区按展开状态均分。</summary>
         private void UpdateDateScrollMaxHeight()
         {
-            if (dateScroll == null || listArea == null) return;
-            double avail = Math.Max(80, listArea.ActualHeight);
-            double budget = Math.Max(120, avail - 96);
-            dateScroll.MaxHeight = Math.Max(48, budget * 0.40);
-            if (stickyScroll != null) stickyScroll.MaxHeight = Math.Max(48, budget * 0.30);
-            if (todoScroll != null) todoScroll.MaxHeight = Math.Max(48, budget * 0.30);
+            if (dateScroll != null) dateScroll.MaxHeight = double.PositiveInfinity;
+            if (stickyScroll != null) stickyScroll.MaxHeight = double.PositiveInfinity;
+            if (todoScroll != null) todoScroll.MaxHeight = double.PositiveInfinity;
         }
 
         /// <summary>带动画收起/展开速记笔记或便签分组：对面板高度做插值，结束后回到 Auto。</summary>
@@ -1433,16 +1650,58 @@ namespace DailyNote
 
         private void UpdateSectionDivider()
         {
-            if (sectionDivider == null) return;
-            sectionDivider.Visibility = (dateSectionCollapsed && stickySectionCollapsed)
-                ? Visibility.Collapsed : Visibility.Visible;
+            if (listArea == null || listArea.Children.Count == 0) return;
+            object first = listArea.Children[0];
+            if (dateTopDivider != null) dateTopDivider.Visibility = ReferenceEquals(first, dateSection) ? Visibility.Collapsed : Visibility.Visible;
+            if (stickyTopDivider != null) stickyTopDivider.Visibility = ReferenceEquals(first, stickySection) ? Visibility.Collapsed : Visibility.Visible;
+            if (todoTopDivider != null) todoTopDivider.Visibility = ReferenceEquals(first, todoSection) ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        /// <summary>左侧导航栏最大宽度：不超过设定上限，并给编辑区至少留 260 像素。</summary>
+        private double NavMaxAllowedWidth()
+        {
+            double winW = ActualWidth > 0 ? ActualWidth : Width;
+            if (double.IsNaN(winW) || winW <= 0) winW = 520;
+            return Math.Max(NavMinWidth, Math.Min(NavMaxWidth, winW - 260));
+        }
+
+        private double ClampNavWidth(double value)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value)) value = NavDefaultWidth;
+            return Math.Max(NavMinWidth, Math.Min(NavMaxAllowedWidth(), value));
+        }
+
+        /// <summary>启动时恢复上次保存的侧栏宽度。</summary>
+        private void InitNavWidth()
+        {
+            if (cfg != null) navWidth = Store.Settings.NormalizeNavWidth(cfg.nav_width);
+            navWidth = ClampNavWidth(navWidth);
+            if (navPanel != null)
+            {
+                navPanel.BeginAnimation(FrameworkElement.WidthProperty, null);
+                navPanel.Width = navWidth;
+            }
+        }
+
+        /// <summary>应用侧栏宽度；persist=true 时写回 settings.json。</summary>
+        private void ApplyNavWidth(double value, bool persist)
+        {
+            if (navPanel == null) return;
+            navWidth = ClampNavWidth(value);
+            navPanel.BeginAnimation(FrameworkElement.WidthProperty, null);
+            navPanel.Width = navWidth;
+            if (persist && cfg != null)
+            {
+                cfg.nav_width = navWidth;
+                Store.Save(cfg);
+            }
         }
 
         /// <summary>带动画显示 / 隐藏左侧导航栏；列宽跟随 navPanel.Width 自动变化。</summary>
         private void ToggleNav()
         {
             if (navPanel == null) return;
-            double target = navCollapsed ? NavExpandedWidth : 0;
+            double target = navCollapsed ? navWidth : 0;
             navCollapsed = !navCollapsed;
 
             navPanel.IsHitTestVisible = !navCollapsed;
@@ -1460,7 +1719,370 @@ namespace DailyNote
             if (navToggleArrow != null) navToggleArrow.Text = navCollapsed ? "›" : "‹";
         }
 
-        private void NavToggleBtn_Click(object sender, RoutedEventArgs e) { ToggleNav(); }
+        private void NavToggleBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (suppressNavToggle) { suppressNavToggle = false; return; }
+            ToggleNav();
+        }
+
+        // 侧栏右沿拖动调整宽度：未移动时保留点击收起/展开；拖动超过阈值后接管鼠标实时改宽
+        private void NavSplitter_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (navPanel == null || navCollapsed) return;
+            navResizeTracking = true;
+            navResizeMoved = false;
+            navResizeStart = e.GetPosition(this);
+            navResizeStartWidth = navPanel.ActualWidth > 0 ? navPanel.ActualWidth : navWidth;
+        }
+
+        private void NavSplitter_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!navResizeTracking || navPanel == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                EndNavResize();
+                return;
+            }
+            double dx = e.GetPosition(this).X - navResizeStart.X;
+            if (!navResizeMoved && Math.Abs(dx) < 4) return;
+            if (!navResizeMoved)
+            {
+                navResizeMoved = true;
+                navSplitter.CaptureMouse();
+            }
+            ApplyNavWidth(navResizeStartWidth + dx, false);
+            e.Handled = true;
+        }
+
+        private void NavSplitter_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!navResizeTracking) return;
+            bool moved = navResizeMoved;
+            EndNavResize();
+            if (moved)
+            {
+                ApplyNavWidth(navWidth, true);
+                suppressNavToggle = true;
+                Dispatcher.BeginInvoke(new Action(() => { suppressNavToggle = false; }), DispatcherPriority.Input);
+                e.Handled = true;
+            }
+        }
+
+        private void NavSplitter_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (navResizeTracking && navResizeMoved && e.LeftButton != MouseButtonState.Pressed)
+            {
+                bool moved = navResizeMoved;
+                EndNavResize();
+                if (moved) ApplyNavWidth(navWidth, true);
+            }
+        }
+
+        private void EndNavResize()
+        {
+            if (!navResizeTracking) return;
+            navResizeTracking = false;
+            if (navSplitter != null && navSplitter.IsMouseCaptured) navSplitter.ReleaseMouseCapture();
+            navResizeMoved = false;
+        }
+
+        // ---------- 左侧导航分区（速记笔记 / 便签 / 待办）拖动换位置 ----------
+        private Grid NavSectionByKey(string key)
+        {
+            if (key == "date") return dateSection;
+            if (key == "sticky") return stickySection;
+            if (key == "todo") return todoSection;
+            return null;
+        }
+
+        /// <summary>重新排列三个分区的 Grid 行，并同步分隔线与行高。</summary>
+        private void ApplySectionOrderList(System.Collections.Generic.List<Grid> ordered)
+        {
+            if (listArea == null || ordered == null) return;
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                var sec = ordered[i];
+                Grid.SetRow(sec, i);
+                int idx = listArea.Children.IndexOf(sec);
+                if (idx < 0) continue;
+                if (idx != i)
+                {
+                    listArea.Children.RemoveAt(idx);
+                    listArea.Children.Insert(i, sec);
+                }
+            }
+            UpdateSectionDivider();
+            ApplySectionRowHeights();
+        }
+
+        /// <summary>计算分区所在行的槽位顶部位置（忽略正在播放的位移动画，按布局槽位计算）。</summary>
+        private double SectionSlotTop(Grid sec)
+        {
+            if (listArea == null || sec == null) return 0;
+            int row = Grid.GetRow(sec);
+            double y = 0;
+            for (int i = 0; i < row && i < listArea.RowDefinitions.Count; i++)
+                y += listArea.RowDefinitions[i].ActualHeight;
+            return y;
+        }
+
+        /// <summary>取分区的位移动画变换，没有则创建一个。</summary>
+        private TranslateTransform EnsureSectionTransform(Grid sec)
+        {
+            if (sec.RenderTransform is TranslateTransform tt) return tt;
+            tt = new TranslateTransform(0, 0);
+            sec.RenderTransform = tt;
+            return tt;
+        }
+
+        /// <summary>
+        /// 带 FLIP 动画的分区换位：
+        /// - 被拖动分区不参与 FLIP，直接按指针位置设置位移，保持跟手并处于最上层；
+        /// - 其他分区记录换位前视觉位置，换序后从旧位置平滑滑到新位置，形成让位动画。
+        /// </summary>
+        private void ApplySectionOrderAnimated(System.Collections.Generic.List<Grid> ordered, double dragDesiredTop)
+        {
+            if (listArea == null || ordered == null) return;
+            var oldTops = new System.Collections.Generic.Dictionary<Grid, double>();
+            foreach (var sec in ordered)
+            {
+                if (ReferenceEquals(sec, navSectionDragItem)) continue;
+                oldTops[sec] = sec.TranslatePoint(new Point(0, 0), listArea).Y;
+                // 清除上一次未完成的让位动画，回到布局基准位置后再测新行位置
+                if (sec.RenderTransform is TranslateTransform tt)
+                {
+                    tt.BeginAnimation(TranslateTransform.YProperty, null);
+                    tt.Y = 0;
+                }
+            }
+            ApplySectionOrderList(ordered);
+            listArea.UpdateLayout();
+            // 被拖动分区：换行后补偿新槽位与视觉位置之差，继续跟手
+            if (navSectionDragItem != null)
+            {
+                var dragTt = navSectionDragTransform ?? EnsureSectionTransform(navSectionDragItem);
+                navSectionDragTransform = dragTt;
+                dragTt.BeginAnimation(TranslateTransform.YProperty, null);
+                dragTt.Y = dragDesiredTop - SectionSlotTop(navSectionDragItem);
+            }
+            // 其余分区：FLIP 从旧位置平滑滑到新位置（让位动画）
+            foreach (var sec in ordered)
+            {
+                if (ReferenceEquals(sec, navSectionDragItem)) continue;
+                double newTop = SectionSlotTop(sec);
+                double delta = oldTops[sec] - newTop;
+                if (Math.Abs(delta) < 0.5) continue;
+                var tt = EnsureSectionTransform(sec);
+                tt.BeginAnimation(TranslateTransform.YProperty, null);
+                tt.Y = delta;
+                var anim = new DoubleAnimation(delta, 0, TimeSpan.FromMilliseconds(200))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                tt.BeginAnimation(TranslateTransform.YProperty, anim);
+            }
+        }
+
+        private void ApplyNavSectionOrder(string order, bool persist)
+        {
+            string normalized = Store.Settings.NormalizeNavSectionOrder(order);
+            navSectionOrder = normalized;
+            if (cfg != null) cfg.nav_section_order = normalized;
+            if (listArea != null)
+            {
+                var ordered = new System.Collections.Generic.List<Grid>();
+                foreach (string key in normalized.Split(','))
+                {
+                    var sec = NavSectionByKey(key);
+                    if (sec != null && !ordered.Contains(sec)) ordered.Add(sec);
+                }
+                ApplySectionOrderList(ordered);
+            }
+            if (persist && cfg != null) Store.Save(cfg);
+        }
+
+        private void InitNavSectionOrder()
+        {
+            string saved = cfg != null ? cfg.nav_section_order : "date,sticky,todo";
+            ApplyNavSectionOrder(saved, false);
+            ApplySectionCollapsedStates();
+        }
+
+        private string CurrentNavSectionOrder()
+        {
+            if (listArea == null) return navSectionOrder;
+            var keys = new System.Collections.Generic.List<string>();
+            foreach (object child in listArea.Children)
+            {
+                if (child is Grid g && g.Tag is string k && (k == "date" || k == "sticky" || k == "todo"))
+                    keys.Add(k);
+            }
+            return Store.Settings.NormalizeNavSectionOrder(string.Join(",", keys));
+        }
+
+        private Grid NavSectionHeaderFromSource(object originalSource)
+        {
+            DependencyObject d = originalSource as DependencyObject;
+            while (d != null && !ReferenceEquals(d, listArea))
+            {
+                if (d is Button) return null; // 标题栏内的收起 / 新建按钮不触发拖动
+                if (ReferenceEquals(d, dateHeader)) return dateHeader;
+                if (ReferenceEquals(d, stickyHeader)) return stickyHeader;
+                if (ReferenceEquals(d, todoHeader)) return todoHeader;
+                d = d is Visual || d is System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(d)
+                    : LogicalTreeHelper.GetParent(d);
+            }
+            return null;
+        }
+
+        private void NavSections_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            navSectionDragTracking = false;
+            navSectionDragMoved = false;
+            navSectionDragItem = null;
+            navSectionDragTransform = null;
+            navSectionDragGrabOffset = 0;
+            navSectionDragDesiredTop = 0;
+            if (listArea == null) return;
+            Grid header = NavSectionHeaderFromSource(e.OriginalSource);
+            if (header == null) return;
+            var section = header.Parent as Grid;
+            if (section == null) return;
+            navSectionDragItem = section;
+            navSectionDragTracking = true;
+            navSectionDragStart = e.GetPosition(listArea);
+        }
+
+        private void NavSections_PreviewMouseMove(object sender, MouseEventArgs e)
+        {
+            if (!navSectionDragTracking || navSectionDragItem == null || listArea == null) return;
+            if (e.LeftButton != MouseButtonState.Pressed)
+            {
+                EndNavSectionDrag(false);
+                return;
+            }
+            Point pos = e.GetPosition(listArea);
+            if (!navSectionDragMoved && Math.Abs(pos.Y - navSectionDragStart.Y) < 4) return;
+            if (!navSectionDragMoved)
+            {
+                navSectionDragMoved = true;
+                // 计算鼠标在分区内的抓取偏移，拖动时分区视觉位置跟随指针
+                double visualTop = navSectionDragItem.TranslatePoint(new Point(0, 0), listArea).Y;
+                navSectionDragGrabOffset = navSectionDragStart.Y - visualTop;
+                var tt = EnsureSectionTransform(navSectionDragItem);
+                navSectionDragTransform = tt;
+                tt.BeginAnimation(TranslateTransform.YProperty, null);
+                tt.Y = visualTop - SectionSlotTop(navSectionDragItem);
+                navSectionDragItem.Opacity = 0.94;
+                Panel.SetZIndex(navSectionDragItem, 50);
+                listArea.CaptureMouse();
+            }
+            ReorderNavSectionDuringDrag(pos.Y);
+            e.Handled = true;
+        }
+
+        private void ReorderNavSectionDuringDrag(double y)
+        {
+            if (listArea == null || navSectionDragItem == null) return;
+            var sections = new System.Collections.Generic.List<Grid>();
+            foreach (object child in listArea.Children)
+            {
+                if (child is Grid g && g.Tag is string) sections.Add(g);
+            }
+            // 被拖动分区的目标视觉顶部：跟随鼠标；限制在侧栏范围内
+            double maxTop = Math.Max(0, listArea.ActualHeight - navSectionDragItem.ActualHeight);
+            double desiredTop = Math.Max(0, Math.Min(maxTop, y - navSectionDragGrabOffset));
+            navSectionDragDesiredTop = desiredTop;
+            if (navSectionDragTransform != null)
+                navSectionDragTransform.Y = desiredTop - SectionSlotTop(navSectionDragItem);
+            double center = desiredTop + navSectionDragItem.ActualHeight / 2.0;
+            Grid target = null;
+            foreach (var sec in sections)
+            {
+                if (ReferenceEquals(sec, navSectionDragItem)) continue;
+                double top = SectionSlotTop(sec);
+                double mid = top + sec.ActualHeight / 2.0;
+                if (center < mid) { target = sec; break; }
+            }
+            var ordered = new System.Collections.Generic.List<Grid>();
+            foreach (var sec in sections)
+                if (!ReferenceEquals(sec, navSectionDragItem)) ordered.Add(sec);
+            if (target == null) ordered.Add(navSectionDragItem);
+            else ordered.Insert(ordered.IndexOf(target), navSectionDragItem);
+            // 顺序未变化时不重排，避免鼠标移动时重复触发动画
+            bool same = ordered.Count == sections.Count;
+            if (same)
+            {
+                for (int i = 0; i < ordered.Count; i++)
+                    if (!ReferenceEquals(ordered[i], sections[i])) { same = false; break; }
+            }
+            if (same) return;
+            ApplySectionOrderAnimated(ordered, desiredTop);
+        }
+
+        private void NavSections_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!navSectionDragTracking) return;
+            bool moved = navSectionDragMoved;
+            EndNavSectionDrag(moved);
+            if (moved) e.Handled = true;
+        }
+
+        private void NavSections_LostMouseCapture(object sender, MouseEventArgs e)
+        {
+            if (navSectionDragTracking && navSectionDragMoved)
+                EndNavSectionDrag(true);
+        }
+
+        private void EndNavSectionDrag(bool persistOrder)
+        {
+            var item = navSectionDragItem;
+            bool moved = navSectionDragMoved;
+            navSectionDragTracking = false;
+            navSectionDragMoved = false;
+            navSectionDragItem = null;
+            navSectionDragTransform = null;
+            if (listArea != null && listArea.IsMouseCaptured) listArea.ReleaseMouseCapture();
+            if (item != null)
+            {
+                if (moved)
+                {
+                    // 松手后让被拖动分区从当前指针位置平滑回落到最终槽位
+                    var tt = item.RenderTransform as TranslateTransform;
+                    if (tt != null)
+                    {
+                        tt.BeginAnimation(TranslateTransform.YProperty, null);
+                        double from = tt.Y;
+                        var anim = new DoubleAnimation(from, 0, TimeSpan.FromMilliseconds(240))
+                        {
+                            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                        };
+                        anim.Completed += (s, e) =>
+                        {
+                            if (navSectionDragItem == null && ReferenceEquals(item.RenderTransform, tt) && Math.Abs(tt.Y) < 0.5)
+                            {
+                                Panel.SetZIndex(item, 0);
+                                item.Opacity = 1.0;
+                            }
+                        };
+                        tt.BeginAnimation(TranslateTransform.YProperty, anim);
+                    }
+                    else
+                    {
+                        Panel.SetZIndex(item, 0);
+                        item.Opacity = 1.0;
+                    }
+                }
+                else
+                {
+                    Panel.SetZIndex(item, 0);
+                    item.Opacity = 1.0;
+                }
+            }
+            if (persistOrder && moved)
+                ApplyNavSectionOrder(CurrentNavSectionOrder(), true);
+        }
 
         private void NewTodayBtn_Click(object sender, RoutedEventArgs e)
         {
@@ -1674,18 +2296,16 @@ namespace DailyNote
             if (!todoSectionCollapsed || todoScroll == null || todoToggleBtn == null) return;
             todoSectionCollapsed = false;
             todoToggleBtn.Content = "▾";
-            todoToggleBtn.ToolTip = "收起 / 展开待办";
-            todoScroll.BeginAnimation(FrameworkElement.HeightProperty, null);
-            todoScroll.Height = double.NaN;
-            todoScroll.Visibility = Visibility.Visible;
+            todoToggleBtn.ToolTip = "收起 / 展开待办事项";
+            ApplySectionCollapsedStates();
         }
 
         private void TodoToggleBtn_Click(object sender, RoutedEventArgs e)
         {
             todoSectionCollapsed = !todoSectionCollapsed;
             todoToggleBtn.Content = todoSectionCollapsed ? "▸" : "▾";
-            todoToggleBtn.ToolTip = todoSectionCollapsed ? "展开待办" : "收起待办";
-            AnimateScrollViewerHeight(todoScroll, todoSectionCollapsed);
+            todoToggleBtn.ToolTip = todoSectionCollapsed ? "展开待办事项" : "收起待办事项";
+            ApplySectionCollapsedStates();
         }
 
         /// <summary>渲染左侧「待办」分区：每个待办页面一项，显示页名与未完成条数，右键重命名/删除。</summary>
@@ -2536,6 +3156,7 @@ namespace DailyNote
                 cfg.window_width = r.Width;
                 cfg.window_height = r.Height;
                 cfg.window_maximized = WindowState == WindowState.Maximized;
+                cfg.nav_width = navWidth;
                 Store.Save(cfg);
             }
             catch { }
@@ -2560,6 +3181,9 @@ namespace DailyNote
         private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e)
         {
             UpdateDateScrollMaxHeight();
+            // 窗口变窄时自动收窄侧栏，保证编辑区仍有可用宽度
+            if (!navCollapsed && navPanel != null && navWidth > NavMaxAllowedWidth())
+                ApplyNavWidth(navWidth, false);
         }
 
         private void MainWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)

@@ -77,7 +77,7 @@ body {
 /* 主体 */
 #main { flex: 1; display: flex; min-height: 0; position: relative; }
 #sidebar {
-  width: 210px; flex: none; display: flex; flex-direction: column;
+  width: var(--sidebar-w, 210px); flex: none; display: flex; flex-direction: column;
   background: var(--card); border-right: 1px solid var(--border);
   overflow: hidden; will-change: width, transform;
   transition: width .30s cubic-bezier(.22,1,.36,1),
@@ -89,6 +89,21 @@ body {
   display: flex; align-items: center; justify-content: space-between;
   padding: 14px 14px 10px; font-size: 12px; font-weight: 600; color: var(--text2);
 }
+/* 分区包裹层不生成盒子，让标题/列表仍按原侧栏 flex 规则布局；宽屏下再切换为均分高度的弹性分区 */
+.side-section { display: contents; }
+#sideSections { display: contents; }
+.side-title { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.side-grip {
+  color: var(--muted); opacity: .55; cursor: grab;
+  font-size: 11px; letter-spacing: -2px; line-height: 1;
+  padding: 3px 2px; user-select: none; -webkit-user-select: none; touch-action: none;
+  transition: opacity .15s, color .15s;
+}
+.side-head:hover .side-grip { opacity: 1; color: var(--accent-text); }
+.side-section.dragging { position: relative; z-index: 6; opacity: .94; }
+.side-section.dragging > .side-head { background: var(--accent-soft); border-radius: 8px; box-shadow: 0 4px 14px rgba(0,0,0,.10); }
+.side-section.dragging > .side-head .side-grip { cursor: grabbing; color: var(--accent-text); opacity: 1; }
+body.sidebar-section-dragging, body.sidebar-section-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 .mini-btn {
   border: 1px solid var(--border); background: var(--accent-soft);
   color: var(--accent-text); border-radius: 6px; padding: 4px 9px;
@@ -313,18 +328,28 @@ select {
 
 /* 侧栏中间显隐把手：展开贴侧栏右沿、收起贴屏幕左沿，始终可见 */
 .sidebar-handle {
-  position: absolute; top: 50%; left: 210px; transform: translate(-50%, -50%);
+  position: absolute; top: 50%; left: var(--sidebar-w, 210px); transform: translate(-50%, -50%);
   z-index: 70; width: 18px; height: 56px; padding: 0;
   border: 1px solid var(--border); border-radius: 9px;
   background: var(--card); color: var(--accent-text);
-  font-size: 15px; font-weight: 700; line-height: 1; cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0,0,0,.12); will-change: left, transform;
+  font-size: 15px; font-weight: 700; line-height: 1; cursor: col-resize;
+  touch-action: none; box-shadow: 0 2px 8px rgba(0,0,0,.12); will-change: left, transform;
   transition: left .30s cubic-bezier(.22,1,.36,1), background .15s,
               box-shadow .15s, transform .12s ease;
 }
 .sidebar-handle:hover { background: var(--accent-soft); box-shadow: 0 3px 12px rgba(0,0,0,.18); }
 .sidebar-handle:active { transform: translate(-50%, -50%) scale(.92); }
-.sidebar-handle.collapsed { left: 9px; }
+.sidebar-handle.collapsed { left: 9px; cursor: pointer; }
+/* 侧栏右沿拖宽热区：覆盖整条边，展开时可用，收起后隐藏 */
+.sidebar-resizer {
+  position: absolute; top: 0; bottom: 0;
+  left: var(--sidebar-w, 210px); width: 10px; z-index: 65;
+  cursor: col-resize; touch-action: none; background: transparent;
+}
+#sidebar.collapsed + .sidebar-resizer { display: none; }
+/* 拖动调整侧栏宽度时关闭过渡并锁定文本选择，保证宽度跟手 */
+body.sidebar-resizing, body.sidebar-resizing * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
+body.sidebar-resizing #sidebar, body.sidebar-resizing .sidebar-handle { transition: none !important; }
 
 /* 窄屏（手机飞牛竖屏）：侧栏默认收起，点 ☰ 抽屉式展开 */
 @media (max-width: 700px) {
@@ -354,8 +379,9 @@ select {
     transition: opacity .28s ease;
   }
   .sidebar-mask.show { opacity: 1; pointer-events: auto; }
-  /* 窄屏抽屉：展开时把手贴抽屉右沿（约 232px），收起时贴左沿 */
-  .sidebar-handle { left: 9px; }
+  /* 手机端抽屉：隐藏把手与右沿拖宽热区，不参与拖宽；展开时把手贴抽屉右沿（约 232px），收起时贴左沿 */
+  #sidebarHandle, #sidebarResizer, .sidebar-mask { display: none !important; }
+  .sidebar-handle { left: 9px; cursor: pointer; touch-action: manipulation; }
   .sidebar-handle:not(.collapsed) { left: 232px; }
 
   #editor-wrap { padding: 12px 12px 0; }
@@ -447,12 +473,28 @@ select {
 .mobile-nav { display: none; }
 
 @media (max-width: 700px) {
-  /* 页面高度与无键盘时的屏幕高度锁定，禁止随软键盘压缩/滚动；键盘直接盖在下方 */
-  html, body { height: var(--app-h, 100%); overflow: hidden; }
-  #app { height: var(--app-h, 100dvh); }
+  /* 页面高度直接跟随可视布局高度：
+     Android WebView 弹出键盘压缩布局视口时页面自动适配，不再用 JS 锁定固定像素高度，
+     否则页面高于可视区域会导致内容被裁剪、底部导航悬在键盘上方；iOS 不压缩布局视口，行为保持原样。 */
+  html, body { height: 100%; overflow: hidden; }
+  #app { height: 100%; }
+  /* 软键盘弹出期间隐藏底部导航并暂停高成本装饰动画，给编辑区留空间、降低安卓键盘弹出卡顿 */
+  body.kb-open .mobile-nav { opacity: 0 !important; visibility: hidden !important; pointer-events: none !important; transform: translateY(24px) scale(.96) !important; transition: none !important; }
+  body.kb-open #main::before, body.kb-open #main::after { display: none !important; animation: none !important; }
+  body.kb-open #editor-wrap, body.kb-open #sidebar { transition: none !important; }
+  body.kb-open #editor-wrap { padding-bottom: 8px !important; }
+  body.kb-open #sidebar { padding-bottom: 8px !important; }
+  /* 在速记/便签编辑区打字时进入紧凑编辑态：收起顶部栏、日期栏与格式工具栏，把可视高度几乎全部让给正文 */
+  body.kb-open.kb-typing #topbar,
+  body.kb-open.kb-typing .editor-head,
+  body.kb-open.kb-typing .fmt-bar { display: none !important; }
+  body.kb-open.kb-typing #editor-wrap { padding: 6px 8px 6px !important; }
+  body.kb-open.kb-typing #editor { border-radius: 14px !important; padding: 12px 14px !important; }
+  body.kb-open.kb-typing .editor-foot { padding: 4px 4px 2px !important; }
 
   /* 手机端不再使用侧栏抽屉把手与遮罩，统一改为底部导航切换 */
-  #sidebarHandle, .sidebar-mask { display: none !important; }
+  #sidebarHandle, #sidebarResizer, .sidebar-mask { display: none !important; }
+  .side-grip { display: none !important; }
 
   #editor-wrap, #sidebar {
     position: absolute; inset: 0; z-index: 10;
@@ -885,7 +927,9 @@ select {
     -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
   }
   #settingsPanel .set-section {
-    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    background: var(--card); border: 1px solid var(--border);
+    border-color: color-mix(in srgb, var(--border) 50%, transparent);
+    border-radius: 16px;
     padding: 14px 14px 2px; margin-bottom: 14px;
     box-shadow: 0 2px 10px rgba(31,45,61,.045);
   }
@@ -895,7 +939,9 @@ select {
   #settingsPanel .set-tip { font-size: 12px; }
   #settingsPanel .modal-foot {
     padding: 12px 16px calc(94px + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid var(--border); background: transparent; flex: none;
+    border-top: 1px solid var(--border);
+    border-top-color: color-mix(in srgb, var(--border) 38%, transparent);
+    background: transparent; flex: none;
   }
   #settingsPanel #saveSettings {
     width: 100%; padding: 13px; border-radius: 14px; font-size: 15px; font-weight: 700;
@@ -1055,13 +1101,18 @@ select {
 
 /* ===================== 1.0.9-6 新增样式 ===================== */
 /* 设置分组 */
-.set-group { margin-bottom: 14px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--bg); }
+.set-group { margin-bottom: 14px; border: 1px solid var(--border); border-color: color-mix(in srgb, var(--border) 55%, transparent); border-radius: 12px; overflow: hidden; background: var(--bg); }
 .set-group-title {
   padding: 10px 14px; font-size: 13px; font-weight: 700; color: var(--text);
-  background: var(--accent-soft); border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+  border-bottom-color: color-mix(in srgb, var(--border) 38%, transparent);
 }
 .set-group .set-section { margin: 0; padding: 14px 14px 2px; }
-.set-group .set-section + .set-section { border-top: 1px dashed var(--border); }
+.set-group .set-section + .set-section {
+  border-top: 1px dashed var(--border);
+  border-top-color: color-mix(in srgb, var(--border) 40%, transparent);
+}
 .backup-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
 
 /* 便签卡片风格（仅手机端窄屏生效，电脑端沿用经典列表） */
@@ -1372,11 +1423,37 @@ body.dark .todo-item { box-shadow: none; }
   .todo-alerts { top: calc(10px + env(safe-area-inset-top, 0px)); left: 12px; right: 12px; width: auto; z-index: 420; }
 }
 
-/* 宽屏侧栏：新增待办分区后可整体滚动，便签/待办列表限高 */
+/* 宽屏侧栏：三个分区分组标题始终全部显示，高度按展开状态均分，列表在各自分区内滚动 */
 @media (min-width: 701px) {
-  #sidebar { overflow-y: auto; overflow-x: hidden; }
-  .sticky-list { max-height: 140px; }
-  .todo-side-list { max-height: 140px; }
+  #sidebar { overflow: hidden; }
+  #sidebar > .side-search, #sidebar > #searchResults, #sidebar > #calPanel, #sidebar > .side-foot { flex: 0 0 auto; }
+  #sideSections { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+  #sidebar .side-section {
+    display: flex; flex-direction: column; flex: 1 1 0; min-height: 38px;
+    overflow: hidden; will-change: transform;
+    /* 展开 / 收起高度过渡由 JS 统一驱动，这里不再用 CSS flex 过渡，避免与动画冲突产生闪屏 */
+  }
+  #sidebar .side-section.collapsed { flex: 0 0 auto; }
+  #sidebar .side-head { flex: 0 0 auto; }
+  #sidebar .fold-wrap {
+    flex: 1 1 0; min-height: 0; max-height: none;
+    display: block; overflow-y: auto; overflow-x: hidden;
+  }
+  #sidebar .side-section.collapsed > .fold-wrap,
+  #sidebar .fold-wrap.collapsed { flex: 0 0 auto; max-height: 0 !important; overflow: hidden; opacity: 0; }
+  #sidebar #dateList.date-list { flex: none; min-height: 0; max-height: none; overflow: visible; }
+  #sidebar .sticky-list,
+  #sidebar .todo-side-list { max-height: none; overflow: visible; }
+  /* 日期右侧预览随侧栏宽度自动扩展可显示范围 */
+  .date-item .preview { max-width: clamp(110px, 42%, 260px); }
+  /* 分区可拖动排序后，统一由相邻关系决定分隔线，避免移到第一位仍带顶部分隔线 */
+  #sidebar .side-section .side-head { margin-top: 0; border-top: none; padding-top: 14px; }
+  #sidebar .side-section + .side-section .side-head {
+    margin-top: 6px; padding-top: 10px;
+    /* 弱化分组之间的分隔线，避免过于抢眼 */
+    border-top: 1px solid var(--border);
+    border-top-color: color-mix(in srgb, var(--border) 38%, transparent);
+  }
 }
 
 /* =====================================================================

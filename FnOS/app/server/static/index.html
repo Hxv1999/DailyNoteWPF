@@ -74,42 +74,54 @@
         </div>
         <div id="calGrid" class="cal-grid"></div>
       </div>
-      <div class="side-head">
-        <span>速记笔记</span>
-        <span class="head-ops">
-          <button id="dateToggleBtn" class="mini-btn fold-btn" title="收起 / 展开速记笔记">▾</button>
-          <button id="newBtn" class="mini-btn" title="新建今天的一篇日记">＋</button>
-        </span>
-      </div>
-      <div id="dateWrap" class="fold-wrap">
-        <div id="dateList" class="date-list"></div>
+      <!-- 三个导航分区固定全部显示：宽屏下均分剩余高度，收起一个后其余平分，分组标题常驻 -->
+      <div id="sideSections">
+      <!-- 速记笔记 / 便签 / 待办：每个分区可拖动标题调整上下顺序 -->
+      <div class="side-section" data-section="date">
+        <div class="side-head">
+          <span class="side-title"><span class="side-grip" title="按住拖动调整分区位置" aria-hidden="true">⋮⋮</span><span>速记笔记</span></span>
+          <span class="head-ops">
+            <button id="dateToggleBtn" class="mini-btn fold-btn" title="收起 / 展开速记笔记">▾</button>
+            <button id="newBtn" class="mini-btn" title="新建今天的一篇日记">＋</button>
+          </span>
+        </div>
+        <div id="dateWrap" class="fold-wrap">
+          <div id="dateList" class="date-list"></div>
+        </div>
       </div>
       <!-- 便签 -->
-      <div class="side-head sticky-head">
-        <span>便签笔记 <b id="stickyCount" class="cnt">0</b></span>
-        <span class="head-ops">
-          <button id="stickyToggleBtn" class="mini-btn fold-btn" title="收起 / 展开便签">▾</button>
-          <button id="newStickyBtn" class="mini-btn" title="新建便签">＋</button>
-        </span>
-      </div>
-      <div id="stickyWrap" class="fold-wrap">
-        <div id="stickyList" class="sticky-list"></div>
+      <div class="side-section" data-section="sticky">
+        <div class="side-head sticky-head">
+          <span class="side-title"><span class="side-grip" title="按住拖动调整分区位置" aria-hidden="true">⋮⋮</span><span>便签笔记 <b id="stickyCount" class="cnt">0</b></span></span>
+          <span class="head-ops">
+            <button id="stickyToggleBtn" class="mini-btn fold-btn" title="收起 / 展开便签">▾</button>
+            <button id="newStickyBtn" class="mini-btn" title="新建便签">＋</button>
+          </span>
+        </div>
+        <div id="stickyWrap" class="fold-wrap">
+          <div id="stickyList" class="sticky-list"></div>
+        </div>
       </div>
       <!-- 待办 -->
-      <div class="side-head todo-head">
-        <span>待办事项 <b id="todoCount" class="cnt">0</b></span>
-        <span class="head-ops">
-          <button id="todoToggleBtn" class="mini-btn fold-btn" title="收起 / 展开待办">▾</button>
-          <button id="newTodoBtn" class="mini-btn" title="新建待办页">＋</button>
-        </span>
+      <div class="side-section" data-section="todo">
+        <div class="side-head todo-head">
+          <span class="side-title"><span class="side-grip" title="按住拖动调整分区位置" aria-hidden="true">⋮⋮</span><span>待办事项 <b id="todoCount" class="cnt">0</b></span></span>
+          <span class="head-ops">
+            <button id="todoToggleBtn" class="mini-btn fold-btn" title="收起 / 展开待办">▾</button>
+            <button id="newTodoBtn" class="mini-btn" title="新建待办页">＋</button>
+          </span>
+        </div>
+        <div id="todoWrap" class="fold-wrap">
+          <div id="todoList" class="todo-side-list"></div>
+        </div>
       </div>
-      <div id="todoWrap" class="fold-wrap">
-        <div id="todoList" class="todo-side-list"></div>
       </div>
       <div class="side-foot">
         <span id="dateCount">0 篇</span>
       </div>
     </aside>
+    <!-- 侧栏右沿整条拖宽热区：鼠标移到边界即可拖动调整宽度 -->
+    <div id="sidebarResizer" class="sidebar-resizer" title="拖动调整侧栏宽度"></div>
     <div id="sidebarMask" class="sidebar-mask"></div>
 
     <!-- 编辑区 -->
@@ -482,9 +494,22 @@
           </p>
         </div>
         <div class="set-section">
-                    <h3>v1.0.12 更新日志（正式版）</h3>
+                    <h3>v1.0.14 更新日志（正式版）</h3>
           <p class="set-tip changelog">
-  <strong>v1.0.12 本次更新</strong><br>
+  <strong>v1.0.14 本次更新</strong><br>
+  · 左侧导航栏升级：支持拖动调整宽度、按住分组标题上下拖动调整顺序并持久化；速记笔记 / 便签笔记 / 待办事项三个分组始终全部可见，展开的分区均分剩余高度（全部展开各 1/3，收起一个其余两个平分，收起两个剩余一个占满）
+  <br>
+  · 分组拖动换位加入跟随指针与平滑让位动画，展开/收起加入高度动画并修复全收起后再展开的卡顿；弱化侧栏分组分隔线与设置界面线条，界面更清爽
+  <br>
+  · 修复飞牛端分组展开/隐藏动画结束时闪屏；分组标题统一为四字「速记笔记 / 便签笔记 / 待办事项」
+  <br>
+  · 手机端安卓软键盘优化：键盘弹出不再把底部玻璃导航挤到键盘上方，页面高度跟随可视区域自动适配；在正文输入时自动收起顶栏、日期栏与格式工具栏，隐藏底部导航并暂停高负载背景动画，把空间留给编辑区；收起键盘后自动恢复
+  <br>
+  · 优化软键盘弹出时的视口处理，减少重复布局计算，安卓呼出键盘更流畅；修复安卓返回键收起键盘后的界面状态恢复
+  <br>
+  · 飞牛端安全加固（含 1.0.13）：共享同步文件夹仅允许选择飞牛平台已授权目录及经验证子目录，服务端校验真实路径归属与账号权限，未授权路径不会创建目录或写入同步文件
+  <br><br>
+  <strong>v1.0.12 更新内容</strong><br>
   · 新增「/」快捷插入：空行按 / 弹出菜单，可插入 H1–H4 标题、有序列表（1. 2. 3.）、无序列表（·）、分割线与 3×3 表格；兼容中文输入法、空文档与字号占位空行
   <br>
   · 新增表格编辑：速记与便签可插入表格，支持多格合并、上方/下方插行、左侧/右侧插列、删行/删列/删表；表格随笔记/便签保存并双端同步，与 HTML 互通

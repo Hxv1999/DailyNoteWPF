@@ -40,7 +40,7 @@
                             <Button x:Name="lockAppBtn" Style="{StaticResource CaptionBtn}" Content="锁屏" FontSize="11"
                                     Visibility="Collapsed" ToolTip="立即锁定应用"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="LockAppBtn_Click"/>
-                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.12"
+                            <Button x:Name="verBtn" Style="{StaticResource CaptionBtn}" Content="v1.0.14"
                                     FontSize="10" Padding="6,2" ToolTip="查看版本与更新"
                                     shell:WindowChrome.IsHitTestVisibleInChrome="True" Click="VerBtn_Click"/>
                             <Button x:Name="settingBtn" Style="{StaticResource CaptionBtn}" Content="设置" FontSize="11"
@@ -176,7 +176,6 @@
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="*"/>
                             </Grid.RowDefinitions>
                             <!-- 搜索框：占位提示 + 右侧日历按钮 -->
@@ -209,85 +208,129 @@
                                           FocusVisualStyle="{x:Null}" IsTabStop="False">
                                 <StackPanel x:Name="searchResults"/>
                             </ScrollViewer>
-                            <!-- 分区标题：速记笔记（可折叠） -->
-                            <Grid Grid.Row="2" Margin="10,2,10,4">
-                                <TextBlock Text="速记笔记" FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Button x:Name="dateToggleBtn" Content="▾" Style="{StaticResource NavToolBtn}"
-                                            FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开速记笔记"
-                                            Click="DateToggleBtn_Click"/>
-                                    <Button x:Name="newTodayBtn" Content="＋" Style="{StaticResource NavToolBtn}"
-                                            FontSize="13" Padding="5,0" Width="22" ToolTip="新建今天的一篇日记（yyyy-MM-dd-N）"
-                                            Click="NewTodayBtn_Click"/>
-                                </StackPanel>
-                            </Grid>
-                            <!-- 速记笔记限高一半独立滚动；便签紧跟日期列表，下方留弹性空白 -->
-                            <Grid Grid.Row="3" x:Name="listArea" Margin="0,0,0,2">
+                            <!-- 三个导航分区始终全部显示：宽屏下展开分区均分剩余高度（各占 1/3；收起一个其余平分；收起两个剩余占满），
+                                 分组标题常驻；各分区列表在自身滚动区滚动；按住标题栏拖动可带动画调整上下位置 -->
+                            <Grid Grid.Row="2" x:Name="listArea" Margin="0,0,0,2"
+                                  Background="Transparent" ClipToBounds="True"
+                                  PreviewMouseLeftButtonDown="NavSections_PreviewMouseLeftButtonDown"
+                                  PreviewMouseMove="NavSections_PreviewMouseMove"
+                                  PreviewMouseLeftButtonUp="NavSections_PreviewMouseLeftButtonUp"
+                                  LostMouseCapture="NavSections_LostMouseCapture">
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
+                                    <RowDefinition x:Name="navRow0" Height="*"/>
+                                    <RowDefinition x:Name="navRow1" Height="*"/>
+                                    <RowDefinition x:Name="navRow2" Height="*"/>
                                 </Grid.RowDefinitions>
-                                <!-- 速记笔记：独立滚动条，最多占一半 -->
-                                <ScrollViewer Grid.Row="0" x:Name="dateScroll" VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled"
-                                              FocusVisualStyle="{x:Null}" IsTabStop="False">
-                                    <StackPanel x:Name="dateList"/>
-                                </ScrollViewer>
-                                <!-- 便签：紧跟日期列表下方，标题常驻 + 列表 -->
-                                <StackPanel Grid.Row="1" x:Name="stickySection">
-                                    <Border x:Name="sectionDivider" Height="1" Background="{DynamicResource Divider}"
-                                            Margin="10,4,10,6"/>
-                                    <Grid Margin="10,0,10,4">
-                                        <TextBlock Text="便签" FontSize="11" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                <!-- 速记笔记 -->
+                                <Grid x:Name="dateSection" Tag="date" Grid.Row="0" ClipToBounds="True" Background="Transparent">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Border x:Name="dateTopDivider" Grid.Row="0" Height="1" Background="{DynamicResource Divider}"
+                                            Opacity="0.26" Margin="10,4,10,4" Visibility="Collapsed"/>
+                                    <Grid x:Name="dateHeader" Grid.Row="1" Margin="10,2,10,4" Background="Transparent" Cursor="SizeAll"
+                                          ToolTip="按住标题栏拖动调整分区位置">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="⋮⋮" FontSize="10" Foreground="{DynamicResource TextMuted}"
+                                                       Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="速记笔记" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                            <Button x:Name="dateToggleBtn" Content="▾" Style="{StaticResource NavToolBtn}"
+                                                    FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开速记笔记"
+                                                    Click="DateToggleBtn_Click"/>
+                                            <Button x:Name="newTodayBtn" Content="＋" Style="{StaticResource NavToolBtn}"
+                                                    FontSize="13" Padding="5,0" Width="22" ToolTip="新建今天的一篇日记（yyyy-MM-dd-N）"
+                                                    Click="NewTodayBtn_Click"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <ScrollViewer x:Name="dateScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled" MinHeight="0"
+                                                  FocusVisualStyle="{x:Null}" IsTabStop="False">
+                                        <StackPanel x:Name="dateList"/>
+                                    </ScrollViewer>
+                                </Grid>
+                                <!-- 便签 -->
+                                <Grid x:Name="stickySection" Tag="sticky" Grid.Row="1" ClipToBounds="True" Background="Transparent">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Border x:Name="stickyTopDivider" Grid.Row="0" Height="1" Background="{DynamicResource Divider}"
+                                            Opacity="0.26" Margin="10,4,10,4"/>
+                                    <Grid x:Name="stickyHeader" Grid.Row="1" Margin="10,2,10,4" Background="Transparent" Cursor="SizeAll"
+                                          ToolTip="按住标题栏拖动调整分区位置">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="⋮⋮" FontSize="10" Foreground="{DynamicResource TextMuted}"
+                                                       Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="便签笔记" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                             <Button x:Name="stickyToggleBtn" Content="▾" Style="{StaticResource NavToolBtn}"
-                                                    FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开便签"
+                                                    FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开便签笔记"
                                                     Click="StickyToggleBtn_Click"/>
                                             <Button x:Name="newStickyBtn" Content="＋" Style="{StaticResource NavToolBtn}"
                                                     FontSize="13" Padding="5,0" Width="22" ToolTip="新建便签"
                                                     Click="NewStickyBtn_Click"/>
                                         </StackPanel>
                                     </Grid>
-                                    <ScrollViewer x:Name="stickyScroll" VerticalScrollBarVisibility="Auto"
-                                                  HorizontalScrollBarVisibility="Disabled"
+                                    <ScrollViewer x:Name="stickyScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled" MinHeight="0"
                                                   FocusVisualStyle="{x:Null}" IsTabStop="False">
                                         <StackPanel x:Name="stickyList"/>
                                     </ScrollViewer>
-                                </StackPanel>
+                                </Grid>
                                 <!-- 待办：与速记、便签分开的独立页面列表 -->
-                                <StackPanel Grid.Row="2" x:Name="todoSection">
-                                    <Border Height="1" Background="{DynamicResource Divider}" Margin="10,4,10,6"/>
-                                    <Grid Margin="10,0,10,4">
-                                        <TextBlock Text="待办" FontSize="11" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                <Grid x:Name="todoSection" Tag="todo" Grid.Row="2" ClipToBounds="True" Background="Transparent">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+                                    <Border x:Name="todoTopDivider" Grid.Row="0" Height="1" Background="{DynamicResource Divider}"
+                                            Opacity="0.26" Margin="10,4,10,4"/>
+                                    <Grid x:Name="todoHeader" Grid.Row="1" Margin="10,2,10,4" Background="Transparent" Cursor="SizeAll"
+                                          ToolTip="按住标题栏拖动调整分区位置">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="⋮⋮" FontSize="10" Foreground="{DynamicResource TextMuted}"
+                                                       Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="待办事项" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                             <Button x:Name="todoToggleBtn" Content="▾" Style="{StaticResource NavToolBtn}"
-                                                    FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开待办"
+                                                    FontSize="11" Padding="4,0" Width="20" ToolTip="收起 / 展开待办事项"
                                                     Click="TodoToggleBtn_Click"/>
                                             <Button x:Name="newTodoBtn" Content="＋" Style="{StaticResource NavToolBtn}"
                                                     FontSize="13" Padding="5,0" Width="22" ToolTip="新建待办页面"
                                                     Click="NewTodoBtn_Click"/>
                                         </StackPanel>
                                     </Grid>
-                                    <ScrollViewer x:Name="todoScroll" VerticalScrollBarVisibility="Auto"
-                                                  HorizontalScrollBarVisibility="Disabled"
+                                    <ScrollViewer x:Name="todoScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled" MinHeight="0"
                                                   FocusVisualStyle="{x:Null}" IsTabStop="False">
                                         <StackPanel x:Name="todoList"/>
                                     </ScrollViewer>
-                                </StackPanel>
+                                </Grid>
                             </Grid>
                         </Grid>
                     </Border>
-                    <!-- 侧栏中间显隐把手：始终可见，收起后也能点它展开 -->
+                    <!-- 侧栏中间显隐把手：始终可见，收起后也能点它展开；左右拖动可调整侧栏宽度 -->
                     <!-- 不再额外画 1px 竖线：navPanel 自身右边框已承担分区，避免旁边出现突兀白线 -->
-                    <Grid Grid.Column="1" x:Name="navSplitter" Width="16" Background="Transparent">
+                    <Grid Grid.Column="1" x:Name="navSplitter" Width="16" Background="Transparent"
+                          Cursor="SizeWE"
+                          PreviewMouseLeftButtonDown="NavSplitter_PreviewMouseLeftButtonDown"
+                          PreviewMouseMove="NavSplitter_PreviewMouseMove"
+                          PreviewMouseLeftButtonUp="NavSplitter_PreviewMouseLeftButtonUp"
+                          LostMouseCapture="NavSplitter_LostMouseCapture">
                         <Button x:Name="navHandleBtn" Style="{StaticResource NavHandleBtn}"
                                 Width="16" Height="44" Padding="0" VerticalAlignment="Center"
-                                Click="NavToggleBtn_Click" ToolTip="隐藏侧栏"
+                                Click="NavToggleBtn_Click" ToolTip="拖动调整侧栏宽度，点击收起 / 展开"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
                             <TextBlock x:Name="navToggleArrow" Text="‹" FontSize="15" FontWeight="Bold"
                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"

@@ -397,7 +397,7 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Height="1" Background="{DynamicResource Divider}" Margin="0,0,0,14"/>
+                                <Border Height="1" Background="{DynamicResource Divider}" Opacity="0.26" Margin="0,0,0,14"/>
 
                                 <StackPanel x:Name="paperPage">
                                     <TextBlock Text="纸张颜色" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
@@ -448,7 +448,7 @@
                                 </StackPanel>
 
                                 <!-- 默认字体：新建笔记/便签的默认字体，工具栏可临时覆盖 -->
-                                <Border Height="1" Background="{DynamicResource Divider}" Margin="0,16,0,14"/>
+                                <Border Height="1" Background="{DynamicResource Divider}" Opacity="0.26" Margin="0,16,0,14"/>
                                 <StackPanel Margin="0,0,0,12">
                                     <TextBlock Text="默认字体" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
                                     <TextBlock Text="打开笔记时使用的字体，可在工具栏临时改成其他字体" FontSize="11"
@@ -471,7 +471,7 @@
                                 </StackPanel>
 
                                 <!-- 窗口行为 -->
-                                <Border Height="1" Background="{DynamicResource Divider}" Margin="0,0,0,14"/>
+                                <Border Height="1" Background="{DynamicResource Divider}" Opacity="0.26" Margin="0,0,0,14"/>
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}"
                                         BorderThickness="1.2" CornerRadius="9" Padding="14,12">
                                     <Grid>
@@ -505,7 +505,7 @@
                                                       HorizontalAlignment="Right" VerticalAlignment="Center"
                                                       Checked="LockSwitch_Changed" Unchecked="LockSwitch_Changed"/>
                                         </Grid>
-                                        <Border Height="1" Background="{DynamicResource Divider}" Margin="0,0,0,12"/>
+                                        <Border Height="1" Background="{DynamicResource Divider}" Opacity="0.26" Margin="0,0,0,12"/>
                                         <Grid>
                                             <StackPanel VerticalAlignment="Center">
                                                 <TextBlock Text="PIN 码" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
@@ -516,7 +516,7 @@
                                                     Style="{StaticResource SoftBtn}" Foreground="{DynamicResource AccentText}"
                                                     HorizontalAlignment="Right" VerticalAlignment="Center" Click="SetPinBtn_Click"/>
                                         </Grid>
-                                        <Border Height="1" Background="{DynamicResource Divider}" Margin="0,0,0,12"/>
+                                        <Border Height="1" Background="{DynamicResource Divider}" Opacity="0.26" Margin="0,0,0,12"/>
                                         <Grid>
                                             <StackPanel VerticalAlignment="Center" Margin="0,0,120,0">
                                                 <TextBlock Text="离开后自动锁定" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}"/>
@@ -567,7 +567,7 @@
                                                     Margin="6,0,0,0" Style="{StaticResource SoftBtn}" FontSize="11"
                                                     Click="OpenFolderBtn_Click"/>
                                         </Grid>
-                                        <Border Height="1" Background="{DynamicResource Divider}" Margin="0,12,0,10"/>
+                                        <Border Height="1" Background="{DynamicResource Divider}" Opacity="0.26" Margin="0,12,0,10"/>
                                         <TextBlock Text="访问密钥（24 位）" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,4"/>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -718,7 +718,7 @@
                                                     Style="{StaticResource SoftBtn}" Foreground="{DynamicResource AccentText}"
                                                     Click="StartPlus_Click"/>
                                         </StackPanel>
-                                        <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14,0,12"/>
+                                        <Border Height="1" Background="{DynamicResource Divider}" Opacity="0.26" Margin="0,14,0,12"/>
                                         <TextBlock Text="效果预览" FontSize="11.5" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,10"/>
                                         <Border Background="{DynamicResource PreviewBg}" BorderBrush="{DynamicResource Divider}" BorderThickness="1"
                                                 CornerRadius="6" Padding="12,10">
@@ -749,17 +749,12 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                                                         <StackPanel>
-                                        <TextBlock Text="v1.0.12 本次更新" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 新增「/」快捷插入：空行按 / 弹出菜单，可插入 H1–H4 标题、有序列表（1. 2. 3.）、无序列表（·）、分割线与 3×3 表格；兼容中文输入法、空文档与字号占位空行" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 新增表格编辑：速记与便签可插入表格，支持多格合并、上方/下方插行、左侧/右侧插列、删行/删列/删表；表格随笔记/便签保存并双端同步，与 HTML 互通" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 优化 Windows 端表格：单元格不再填充白色、透明模式表格与分割线清晰；按格拖选精确命中、不再多合并；跨行合并后保持应有的多行高度" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 新增应用内「意见反馈」窗口（设置 → 关于 → 填写意见反馈）：支持问题反馈 / 功能建议 / 其他类型、标题、描述与联系方式，自动附带版本环境信息；配置免登录通道后直接提交到 GitHub Issues（无需 GitHub 账号），未配置时自动打开预填好的 GitHub 新建页面，也可复制内容" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 无序列表优化：修复输入内容后回车不自动续圆点；兼容手机软键盘、输入法合成与不派发 keydown 的 WebView，换行后自动兜底补「· 」，并兼容 • ・ ∙ 等圆点字符" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 深色图标角度与浅色图标一致；导航统一为四字「速记笔记 / 便签笔记 / 待办事项」；手机端底部导航升级 FlClash 风格液态玻璃 Dock（折射镜片、按压抬升、跟手吸附与回弹）" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 设置 → 外观 浅色 / 深色 / 跟随系统点击即生效并保存；修复手机端底部导航轻点无响应、无法进入设置切换深色；修复深色模式表格白底看不清与背景残留紫色光晕" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 左侧日期列表始终显示「今天」；修复双端默认不显示当天速记笔记；记忆窗口置顶按钮状态；关闭登录 / 密码框浏览器自动填充" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· Windows 端恢复按 / 呼出快捷菜单与格式栏「▦ 插入表格」按钮；修复飞牛端设置 / 关于页更新内容显示" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 飞牛端设置 → 关于新增反馈与建议（GitHub Issues 地址，可一键复制）" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="v1.0.14 本次更新" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
+                                        <TextBlock Text="· 左侧导航栏升级：支持拖动调整宽度、按住分组标题上下拖动调整顺序并持久化保存" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 速记笔记 / 便签笔记 / 待办事项三个分组始终全部可见，展开的分区均分剩余高度（全部展开各占 1/3，收起一个其余两个平分，收起两个剩余一个占满）" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 分组拖动换位加入跟随指针与平滑让位动画，展开/收起加入高度动画并修复全收起后再展开的卡顿" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 弱化侧栏分组分隔线与设置界面的水平分隔线，界面更清爽" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 分组标题统一为四字「速记笔记 / 便签笔记 / 待办事项」" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
 

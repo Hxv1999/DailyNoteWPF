@@ -81,7 +81,7 @@ def current_user_name():
 # 共享目录里的文件名前缀变成 HOUXU-CS_<日期>.hx，与正式包同账号的 HOUXU_<日期>.hx 区分开，
 # 避免测试飞牛与正式飞牛绑定同一飞牛账号、共用同一共享目录时同名文件互相覆盖冲突。
 APP_CREATOR_SUFFIX = ""
-APP_VERSION = "1.0.13"
+APP_VERSION = "1.0.14"
 FEEDBACK_DEFAULT_REPO = "Hxv1999/DailyNoteWPF"
 FEEDBACK_TYPES = {"bug": "问题反馈", "feature": "功能建议", "other": "其他"}
 

@@ -3225,7 +3225,7 @@
   }
   // ---------- 意见反馈（直接提交到 GitHub Issues） ----------
   var FEEDBACK_DEFAULT_REPO = 'Hxv1999/DailyNoteWPF';
-  var FEEDBACK_VERSION = '1.0.12';
+  var FEEDBACK_VERSION = '1.0.14';
   var feedbackInfo = { direct: false, repo: FEEDBACK_DEFAULT_REPO, version: FEEDBACK_VERSION };
   var feedbackSubmitting = false;
   var feedbackSubmitted = false;
@@ -3590,9 +3590,42 @@
     $('confirmPanel').style.display = 'flex';
   }
 
-  // ---------- 侧栏折叠（竖屏/窄屏自动收缩） ----------
+  // ---------- 侧栏折叠（竖屏/窄屏自动收缩）与拖宽 ----------
   var narrowQuery = window.matchMedia ? window.matchMedia('(max-width: 700px)') : null;
+  var SIDEBAR_WIDTH_KEY = 'dn_sidebar_width';
+  var SIDEBAR_DEFAULT_WIDTH = 210, SIDEBAR_MIN_WIDTH = 160, SIDEBAR_MAX_WIDTH = 460;
+  var sidebarWidth = SIDEBAR_DEFAULT_WIDTH;
+  var sidebarDrag = null;
+  var skipSidebarHandleClick = false;
   function isNarrow() { return narrowQuery ? narrowQuery.matches : (window.innerWidth <= 700); }
+  function maxSidebarWidth() {
+    return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, window.innerWidth - 320));
+  }
+  function clampSidebarWidth(w) {
+    var n = parseFloat(w);
+    if (!isFinite(n) || n <= 0) n = SIDEBAR_DEFAULT_WIDTH;
+    return Math.max(SIDEBAR_MIN_WIDTH, Math.min(maxSidebarWidth(), Math.round(n)));
+  }
+  function applySidebarWidth(w, persist) {
+    sidebarWidth = clampSidebarWidth(w);
+    document.documentElement.style.setProperty('--sidebar-w', sidebarWidth + 'px');
+    if (persist) {
+      try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(sidebarWidth)); } catch (e) { }
+    }
+  }
+  function initSidebarWidth() {
+    var saved = SIDEBAR_DEFAULT_WIDTH;
+    try { saved = localStorage.getItem(SIDEBAR_WIDTH_KEY) || SIDEBAR_DEFAULT_WIDTH; } catch (e) { }
+    applySidebarWidth(saved, false);
+  }
+  function updateSidebarHandle(collapsed) {
+    var handle = $('sidebarHandle');
+    if (!handle) return;
+    handle.classList.toggle('collapsed', !!collapsed);
+    handle.textContent = collapsed ? '›' : '‹';
+    handle.title = collapsed ? '展开侧栏' : '拖动调整侧栏宽度，点击收起侧栏';
+    handle.setAttribute('aria-label', collapsed ? '展开侧栏' : '收起侧栏（左右拖动可调整宽度）');
+  }
   function setSidebarCollapsed(collapsed) {
     var sb = $('sidebar');
     var mask = $('sidebarMask');
@@ -3600,26 +3633,74 @@
     sb.classList.toggle('collapsed', !!collapsed);
     if (mask) mask.classList.toggle('show', isNarrow() && !collapsed);
     // 侧栏中间把手同步：收起态贴左沿、箭头 ›；展开态贴侧栏右沿、箭头 ‹
-    var handle = $('sidebarHandle');
-    if (handle) {
-      handle.classList.toggle('collapsed', !!collapsed);
-      handle.textContent = collapsed ? '›' : '‹';
-      handle.title = collapsed ? '展开侧栏' : '收起侧栏';
+    updateSidebarHandle(collapsed);
+  }
+  function endSidebarDrag(e, cancel) {
+    if (!sidebarDrag) return;
+    var drag = sidebarDrag;
+    sidebarDrag = null;
+    document.body.classList.remove('sidebar-resizing');
+    var el = drag.el;
+    if (el) {
+      try { if (el.hasPointerCapture && el.hasPointerCapture(drag.id)) el.releasePointerCapture(drag.id); } catch (err) { }
     }
+    if (drag.moved && !cancel) {
+      applySidebarWidth(sidebarWidth, true);
+      skipSidebarHandleClick = true;
+      setTimeout(function () { skipSidebarHandleClick = false; }, 80);
+    }
+  }
+  function bindSidebarDrag(el) {
+    if (!el) return;
+    el.addEventListener('pointerdown', function (e) {
+      if (isNarrow()) return;
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      var sb = $('sidebar');
+      if (!sb || sb.classList.contains('collapsed')) return;
+      sidebarDrag = { id: e.pointerId, el: el, startX: e.clientX, startW: sidebarWidth, moved: false };
+      // 立即捕获指针，保证鼠标移出窄边界后仍能持续拖动；未移动时把手仍正常触发 click
+      try { el.setPointerCapture(e.pointerId); } catch (err) { }
+    });
+    el.addEventListener('pointermove', function (e) {
+      if (!sidebarDrag || e.pointerId !== sidebarDrag.id) return;
+      var dx = e.clientX - sidebarDrag.startX;
+      if (!sidebarDrag.moved && Math.abs(dx) < 4) return;
+      if (!sidebarDrag.moved) {
+        sidebarDrag.moved = true;
+        document.body.classList.add('sidebar-resizing');
+      }
+      applySidebarWidth(sidebarDrag.startW + dx, false);
+      if (e.cancelable) e.preventDefault();
+    });
+    el.addEventListener('pointerup', function (e) { if (sidebarDrag && e.pointerId === sidebarDrag.id) endSidebarDrag(e, false); });
+    el.addEventListener('pointercancel', function (e) { if (sidebarDrag && e.pointerId === sidebarDrag.id) endSidebarDrag(e, true); });
+    el.addEventListener('lostpointercapture', function (e) { if (sidebarDrag && e.pointerId === sidebarDrag.id) endSidebarDrag(e, false); });
   }
   function initSidebar() {
     var mask = $('sidebarMask');
+    initSidebarWidth();
+    initSidebarSectionOrder();
     // 初始：窄屏收起，宽屏展开
     setSidebarCollapsed(isNarrow());
     var handle = $('sidebarHandle');
-    if (handle) handle.addEventListener('click', function () {
-      var sb = $('sidebar');
-      setSidebarCollapsed(!sb.classList.contains('collapsed'));
-    });
+    if (handle) {
+      handle.addEventListener('click', function () {
+        if (skipSidebarHandleClick) { skipSidebarHandleClick = false; return; }
+        var sb = $('sidebar');
+        setSidebarCollapsed(!sb.classList.contains('collapsed'));
+      });
+      // 把手与侧栏右沿整条热区都支持拖动调整宽度（窄屏与收起态不参与）
+      bindSidebarDrag(handle);
+    }
+    bindSidebarDrag($('sidebarResizer'));
     if (mask) mask.addEventListener('click', function () { setSidebarCollapsed(true); });
-    // 窗口尺寸变化：宽窄切换时同步默认状态
+    // 窗口尺寸变化：宽窄切换时同步默认状态；宽屏下把侧栏宽度限制在当前窗口允许范围内
     var onResize = function () {
       setSidebarCollapsed(isNarrow());
+      if (!isNarrow()) {
+        var clamped = clampSidebarWidth(sidebarWidth);
+        if (clamped !== sidebarWidth) applySidebarWidth(clamped, true);
+      }
       renderStickyList();
       if (isNarrow()) {
         if (document.body.classList.contains('todo-open')) state.mtab = 'todos';
@@ -3634,6 +3715,226 @@
     if (narrowQuery && narrowQuery.addEventListener) narrowQuery.addEventListener('change', onResize);
     else if (narrowQuery && narrowQuery.addListener) narrowQuery.addListener(onResize);
     else window.addEventListener('resize', onResize);
+    // 桌面端拖动窗口边缘时持续收敛宽度，避免遗留过宽侧栏挤压编辑区
+    window.addEventListener('resize', function () {
+      if (isNarrow() || sidebarDrag) return;
+      var clamped = clampSidebarWidth(sidebarWidth);
+      if (clamped !== sidebarWidth) applySidebarWidth(clamped, false);
+    });
+  }
+
+  // ---------- 侧栏分区（速记笔记 / 便签笔记 / 待办事项）拖动换位置 ----------
+  var SIDEBAR_ORDER_KEY = 'dn_sidebar_section_order';
+  var SIDEBAR_SECTION_KEYS = ['date', 'sticky', 'todo'];
+  var sidebarSectionDrag = null;
+  function getSidebarSections() {
+    return Array.prototype.slice.call(document.querySelectorAll('#sidebar .side-section'));
+  }
+  function normalizeSidebarSectionOrder(order) {
+    if (!order || !order.length) return SIDEBAR_SECTION_KEYS.slice();
+    var out = [];
+    SIDEBAR_SECTION_KEYS.forEach(function (k) { if (order.indexOf(k) >= 0) out.push(k); });
+    SIDEBAR_SECTION_KEYS.forEach(function (k) { if (out.indexOf(k) < 0) out.push(k); });
+    return out;
+  }
+  function applySidebarSectionOrder(order) {
+    var container = $('sideSections');
+    if (!container) return;
+    var map = {};
+    getSidebarSections().forEach(function (sec) { map[sec.getAttribute('data-section')] = sec; });
+    var normalized = normalizeSidebarSectionOrder(order);
+    // 依次 appendChild 到容器末尾：每个分区按目标顺序排到末尾，最终顺序即为 normalized
+    normalized.forEach(function (key) {
+      var sec = map[key];
+      if (sec) container.appendChild(sec);
+    });
+  }
+  function saveSidebarSectionOrder() {
+    var order = getSidebarSections().map(function (sec) { return sec.getAttribute('data-section'); });
+    try { localStorage.setItem(SIDEBAR_ORDER_KEY, JSON.stringify(order)); } catch (e) { }
+  }
+  function getSectionInlineOffsetY(sec) {
+    var m = /translateY\((-?[\d.]+)px\)/.exec((sec && sec.style && sec.style.transform) || '');
+    return m ? parseFloat(m[1]) : 0;
+  }
+  function cancelSectionAnimations(sec) {
+    if (!sec || !sec.getAnimations) return;
+    sec.getAnimations().forEach(function (a) {
+      if (a.effect && a.effect.target === sec) { try { a.cancel(); } catch (e) { } }
+    });
+  }
+  // 分区在弹性容器里的布局槽位顶部（忽略位移 / 动画变换）
+  function sidebarSectionSlotTop(sec) {
+    var container = $('sideSections');
+    if (!container) return sec.getBoundingClientRect().top;
+    var y = 0;
+    for (var i = 0; i < container.children.length; i++) {
+      var child = container.children[i];
+      if (child === sec) break;
+      y += child.offsetHeight;
+    }
+    return container.getBoundingClientRect().top + y;
+  }
+  function sidebarSectionSpan(sec) {
+    var top = sidebarSectionSlotTop(sec);
+    var h = sec.offsetHeight || sec.getBoundingClientRect().height;
+    return { top: top, bottom: top + h };
+  }
+  // 拖动换位动画：
+  // - 被拖动分区保持跟手（translateY 跟随指针并置于最上层）；
+  // - 其他分区用 FLIP 从旧位置平滑滑到新位置，形成让位动画；
+  // - 松手后被拖动分区从当前指针位置平滑回落到最终槽位。
+  function moveSidebarSectionWithAnimation(dragSection, ref, desiredTopViewport) {
+    var container = $('sideSections');
+    if (!container) return;
+    var sections = getSidebarSections();
+    if (ref === dragSection) return;
+    var currentIndex = sections.indexOf(dragSection);
+    var refIndex = ref ? sections.indexOf(ref) : sections.length;
+    if (currentIndex < 0 || refIndex < 0) return;
+    // 目标插入位置与当前位置一致时不需要换序
+    if ((ref === dragSection.nextElementSibling) || (!ref && currentIndex === sections.length - 1)) return;
+    var oldTops = {};
+    sections.forEach(function (sec) {
+      oldTops[sec.getAttribute('data-section')] = sec.getBoundingClientRect().top;
+    });
+    // 非拖动分区：取消上一次未完成的让位动画并回到布局基准位置
+    sections.forEach(function (sec) {
+      if (sec === dragSection) return;
+      cancelSectionAnimations(sec);
+      sec.style.transform = '';
+    });
+    container.insertBefore(dragSection, ref || null);
+    // 其余分区：从换位前的视觉位置平滑滑到新槽位
+    getSidebarSections().forEach(function (sec) {
+      if (sec === dragSection) return;
+      var key = sec.getAttribute('data-section');
+      var oldTop = oldTops[key];
+      if (typeof oldTop !== 'number') return;
+      var newTop = sec.getBoundingClientRect().top;
+      var delta = oldTop - newTop;
+      if (Math.abs(delta) > 0.5 && sec.animate) {
+        cancelSectionAnimations(sec);
+        sec.style.transform = '';
+        sec.animate([
+          { transform: 'translateY(' + delta + 'px)' },
+          { transform: 'translateY(0px)' }
+        ], { duration: 210, easing: 'cubic-bezier(.22,1,.36,1)' });
+      }
+    });
+    // 被拖动分区：换位后重新按目标视觉位置补偿到新槽位，保持跟手
+    if (typeof desiredTopViewport === 'number') {
+      dragSection.style.transform = 'none';
+      var newBaseTop = dragSection.getBoundingClientRect().top;
+      dragSection.style.transform = 'translateY(' + (desiredTopViewport - newBaseTop) + 'px)';
+    }
+  }
+  function endSidebarSectionDrag(e, cancel) {
+    if (!sidebarSectionDrag) return;
+    var drag = sidebarSectionDrag;
+    sidebarSectionDrag = null;
+    var sec = drag.section;
+    document.body.classList.remove('sidebar-section-dragging');
+    try { if (drag.el.hasPointerCapture && drag.el.hasPointerCapture(drag.id)) drag.el.releasePointerCapture(drag.id); } catch (err) { }
+    if (sec) {
+      clearTimeout(sec._dragSettleTimer);
+      if (drag.moved) {
+        // 松手后从指针位置平滑回落到最终槽位，再清除拖动样式
+        cancelSectionAnimations(sec);
+        var curOffset = getSectionInlineOffsetY(sec);
+        sec.style.transform = '';
+        if (Math.abs(curOffset) > 0.5 && sec.animate) {
+          var settle = sec.animate([
+            { transform: 'translateY(' + curOffset + 'px)' },
+            { transform: 'translateY(0px)' }
+          ], { duration: 240, easing: 'cubic-bezier(.22,1,.36,1)' });
+          var finish = function () { sec.classList.remove('dragging'); sec.style.transform = ''; };
+          settle.onfinish = finish;
+          sec._dragSettleTimer = setTimeout(finish, 320);
+        } else {
+          sec.classList.remove('dragging');
+        }
+      } else {
+        sec.classList.remove('dragging');
+      }
+    }
+    if (drag.moved && !cancel) {
+      saveSidebarSectionOrder();
+      // 分区位置变化后重新计算各列表限高（无影响时为空操作，保持与其他布局逻辑一致）
+      if (typeof renderStickyList === 'function') renderStickyList();
+    }
+  }
+  function bindSidebarSectionDrag(sec) {
+    var head = sec.querySelector('.side-head');
+    if (!head) return;
+    head.addEventListener('pointerdown', function (e) {
+      if (isNarrow()) return;
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      var t = e.target;
+      if (t && t.closest && t.closest('button')) return;
+      // 触屏只允许从左侧拖动手柄发起，避免影响侧栏滚动
+      if (e.pointerType && e.pointerType !== 'mouse' && !(t && t.closest && t.closest('.side-grip'))) return;
+      sidebarSectionDrag = { id: e.pointerId, el: head, section: sec, startY: e.clientY, startX: e.clientX, moved: false };
+      try { head.setPointerCapture(e.pointerId); } catch (err) { }
+      if (e.pointerType === 'mouse' && e.cancelable) e.preventDefault();
+    });
+    head.addEventListener('pointermove', function (e) {
+      if (!sidebarSectionDrag || e.pointerId !== sidebarSectionDrag.id) return;
+      var drag = sidebarSectionDrag;
+      var sec = drag.section;
+      var dy = e.clientY - drag.startY, dx = e.clientX - drag.startX;
+      if (!drag.moved && Math.abs(dy) < 5 && Math.abs(dx) < 5) return;
+      if (!drag.moved) {
+        drag.moved = true;
+        clearTimeout(sec._dragSettleTimer);
+        // 若折叠过渡还没结束，先收尾避免行内高度与拖动冲突
+        if (typeof applySectionCollapsedAnimated._finish === 'function') {
+          var pendingFoldFinish = applySectionCollapsedAnimated._finish;
+          applySectionCollapsedAnimated._finish = null;
+          pendingFoldFinish();
+        }
+        // 若上一次回落动画尚未结束，先记录当前视觉位置再接管，避免跳动
+        var visualTop = sec.getBoundingClientRect().top;
+        cancelSectionAnimations(sec);
+        sec.style.transform = 'none';
+        var baseTop = sec.getBoundingClientRect().top;
+        drag.grabOffset = drag.startY - visualTop;
+        drag.height = sec.offsetHeight || sec.getBoundingClientRect().height;
+        sec.style.transform = 'translateY(' + (visualTop - baseTop) + 'px)';
+        sec.classList.add('dragging');
+        document.body.classList.add('sidebar-section-dragging');
+      }
+      var container = $('sideSections');
+      if (!container) return;
+      var cRect = container.getBoundingClientRect();
+      var maxTop = Math.max(cRect.top, cRect.bottom - drag.height);
+      var desiredTop = Math.max(cRect.top, Math.min(maxTop, e.clientY - drag.grabOffset));
+      // 被拖动分区跟手：直接按指针位置设置位移
+      sec.style.transform = 'none';
+      var currentBaseTop = sec.getBoundingClientRect().top;
+      sec.style.transform = 'translateY(' + (desiredTop - currentBaseTop) + 'px)';
+      // 以被拖动分区中心判断应插入到哪个位置
+      var center = desiredTop + drag.height / 2;
+      var sections = getSidebarSections();
+      var target = null;
+      for (var i = 0; i < sections.length; i++) {
+        var other = sections[i];
+        if (other === sec) continue;
+        var span = sidebarSectionSpan(other);
+        if (center < (span.top + span.bottom) / 2) { target = other; break; }
+      }
+      moveSidebarSectionWithAnimation(sec, target || null, desiredTop);
+      if (e.cancelable) e.preventDefault();
+    });
+    head.addEventListener('pointerup', function (e) { if (sidebarSectionDrag && e.pointerId === sidebarSectionDrag.id) endSidebarSectionDrag(e, false); });
+    head.addEventListener('pointercancel', function (e) { if (sidebarSectionDrag && e.pointerId === sidebarSectionDrag.id) endSidebarSectionDrag(e, true); });
+    head.addEventListener('lostpointercapture', function (e) { if (sidebarSectionDrag && e.pointerId === sidebarSectionDrag.id) endSidebarSectionDrag(e, false); });
+  }
+  function initSidebarSectionOrder() {
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(SIDEBAR_ORDER_KEY) || 'null'); } catch (e) { }
+    applySidebarSectionOrder(normalizeSidebarSectionOrder(saved));
+    getSidebarSections().forEach(bindSidebarSectionDrag);
   }
 
   // ---------- 手机端底部悬浮玻璃导航 ----------
@@ -3849,41 +4150,107 @@
     var backDates = $('datesBackBtn');
     if (backDates) backDates.addEventListener('click', function () { haptic(8); setMobileTab('notes'); });
     positionNavIndicator(state.mtab || 'notes');
-    // 手机端软键盘适配：页面高度锁定为无键盘时的完整高度，键盘直接覆盖在下方，
-    // 编辑区与底部导航都不随软键盘弹出而压缩、上移（安卓 WebView / iPhone 统一）。
+    // 手机端软键盘适配：
+    // Android WebView 弹键盘会压缩布局视口，页面高度直接用 100% 跟随可视区域，不再用 JS 锁定 --app-h，
+    // 避免页面高于可视区导致内容被裁剪、底部导航悬在键盘上方；编辑聚焦时给 body 加 kb-open，
+    // 隐藏底部导航并暂停高成本装饰动画，腾出编辑空间并明显降低安卓呼出键盘的卡顿。
     (function () {
-      var lockedH = 0;
+      var isEditableEl = function (el) {
+        if (!el) return false;
+        var tag = (el.tagName || '').toLowerCase();
+        return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
+      };
+      var isEditorEl = function (el) {
+        return !!(el && el.closest && el.closest('#editor'));
+      };
+      document.documentElement.style.removeProperty('--app-h');
+      var setKbOpen = function (on) {
+        if (document.body.classList.contains('kb-open') === !!on) return;
+        document.body.classList.toggle('kb-open', !!on);
+        if (!on) document.body.classList.remove('kb-typing');
+      };
+      var baseH = window.innerHeight || 0;
+      var lastW = window.innerWidth || 0;
       var raf = 0;
-      var applyHeight = function () {
-        raf = 0;
-        if (!isNarrow()) {
-          document.documentElement.style.removeProperty('--app-h');
-          document.body.classList.remove('kb-open');
-          lockedH = 0;
-          return;
-        }
+      var hadKbVisible = false;
+      var keyboardVisible = function () {
         var ih = window.innerHeight || 0;
         var vh = window.visualViewport ? window.visualViewport.height : ih;
-        var full = Math.max(ih, vh);
-        // 仅首次或键盘收起、视口基本恢复时更新基线；键盘弹出期间保持锁定不变
-        if (!lockedH || full >= lockedH * 0.92) {
-          lockedH = full;
-          document.documentElement.style.setProperty('--app-h', Math.round(lockedH) + 'px');
-        }
-        document.body.classList.remove('kb-open');
-        positionNavIndicator();
+        return ih < baseH - 80 || vh < baseH - 80;
       };
-      var schedule = function () { if (!raf) raf = window.requestAnimationFrame(applyHeight); };
-      window.addEventListener('resize', schedule);
+      var syncKbState = function () {
+        if (!isNarrow()) { setKbOpen(false); return; }
+        var ae = document.activeElement;
+        var editing = isEditableEl(ae);
+        var kbVis = keyboardVisible();
+        if (kbVis) {
+          hadKbVisible = true;
+          setKbOpen(true);
+          if (isEditorEl(ae)) document.body.classList.add('kb-typing');
+          return;
+        }
+        if (hadKbVisible) {
+          // 键盘由可见变为收起（例如安卓返回键收起键盘），即使输入框仍聚焦也恢复完整界面
+          hadKbVisible = false;
+          setKbOpen(false);
+          return;
+        }
+        if (editing) {
+          // 刚聚焦、键盘尚未弹出完成：立即进入对应状态，让键盘动画期间少做重绘
+          setKbOpen(true);
+          if (isEditorEl(ae)) document.body.classList.add('kb-typing');
+        } else {
+          setKbOpen(false);
+        }
+      };
+      document.addEventListener('focusin', function (e) {
+        if (!isEditableEl(e.target) || !isNarrow()) return;
+        setKbOpen(true);
+        if (isEditorEl(e.target)) document.body.classList.add('kb-typing');
+        setTimeout(syncKbState, 320);
+      }, true);
+      document.addEventListener('focusout', function () {
+        // 部分安卓 WebView 失焦后 activeElement 尚未更新，延后一点再判断
+        setTimeout(syncKbState, 120);
+      }, true);
+      var onViewportChange = function () {
+        if (raf) return;
+        raf = window.requestAnimationFrame(function () {
+          raf = 0;
+          var w = window.innerWidth || 0;
+          if (w !== lastW) {
+            lastW = w;
+            if (isNarrow()) positionNavIndicator();
+          }
+          var ih = window.innerHeight || 0;
+          if (ih > baseH) baseH = ih;
+          var ae = document.activeElement;
+          var kbVis = keyboardVisible();
+          if (kbVis) {
+            hadKbVisible = true;
+            setKbOpen(true);
+            if (isEditorEl(ae)) document.body.classList.add('kb-typing');
+          } else if (hadKbVisible) {
+            hadKbVisible = false;
+            setKbOpen(false);
+          } else if (!isEditableEl(ae)) {
+            setKbOpen(false);
+          }
+        });
+      };
+      window.addEventListener('resize', onViewportChange);
+      if (window.visualViewport) window.visualViewport.addEventListener('resize', onViewportChange);
       window.addEventListener('orientationchange', function () {
-        lockedH = 0;
-        setTimeout(applyHeight, 350);
+        setTimeout(function () {
+          var ih = window.innerHeight || 0;
+          var vh = window.visualViewport ? window.visualViewport.height : 0;
+          baseH = Math.max(ih, vh);
+          hadKbVisible = false;
+          syncKbState();
+          if (isNarrow()) positionNavIndicator();
+        }, 350);
       });
-      if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', schedule);
-        window.visualViewport.addEventListener('scroll', schedule);
-      }
-      applyHeight();
+      syncKbState();
     })();
   }
 
@@ -3893,21 +4260,101 @@
     var btn = $(kind + 'ToggleBtn');
     if (!wrap) return;
     wrap.classList.toggle('collapsed', !!collapsed);
+    // 同步分区容器状态：宽屏下收起的分区只保留分组标题，其余展开分区平分高度
+    var sec = wrap.closest ? wrap.closest('.side-section') : null;
+    if (sec) sec.classList.toggle('collapsed', !!collapsed);
     if (btn) {
       btn.textContent = collapsed ? '▸' : '▾';
       var kindLabel = kind === 'date' ? '速记笔记' : (kind === 'sticky' ? '便签笔记' : '待办事项');
       btn.title = (collapsed ? '展开' : '收起') + kindLabel;
     }
   }
+  // 宽屏下展开 / 收起分区的行高过渡动画：三个分区从当前实际高度平滑过渡到新的均分高度
+  function applySectionCollapsedAnimated(kind, collapsed) {
+    var container = $('sideSections');
+    var sections = container ? getSidebarSections() : [];
+    if (!container || isNarrow() || sections.length < 3 || !sections[0].animate) {
+      setSectionCollapsed(kind, collapsed);
+      return;
+    }
+    // 新生效前先把上一次未完成的过渡收尾
+    if (typeof applySectionCollapsedAnimated._finish === 'function') {
+      var prevFinish = applySectionCollapsedAnimated._finish;
+      applySectionCollapsedAnimated._finish = null;
+      prevFinish();
+    }
+    var version = (applySectionCollapsedAnimated.version || 0) + 1;
+    applySectionCollapsedAnimated.version = version;
+    var wraps = sections.map(function (sec) { return sec.querySelector('.fold-wrap'); }).filter(Boolean);
+    sections.forEach(function (sec) {
+      cancelSectionAnimations(sec);
+      sec.style.transition = 'none';
+      sec.style.transform = '';
+      sec.style.flex = '';
+      sec.style.height = '';
+      sec.style.overflow = '';
+    });
+    wraps.forEach(function (w) { w.style.transition = 'none'; });
+    void container.offsetHeight;
+    var fromH = sections.map(function (sec) { return sec.getBoundingClientRect().height; });
+    // 先应用目标状态并测出各分区最终高度
+    setSectionCollapsed(kind, collapsed);
+    void container.offsetHeight;
+    var toH = sections.map(function (sec) { return sec.getBoundingClientRect().height; });
+    var wrap = $(kind + 'Wrap');
+    var targetSec = wrap && wrap.closest ? wrap.closest('.side-section') : null;
+    if (collapsed && wrap) {
+      // 收起过程中先保持内容可见并随行高被裁切，动画结束后再隐藏内容
+      wrap.classList.remove('collapsed');
+      if (targetSec) targetSec.classList.remove('collapsed');
+    }
+    sections.forEach(function (sec, i) {
+      sec.style.flex = '0 0 auto';
+      sec.style.height = fromH[i] + 'px';
+      sec.style.overflow = 'hidden';
+    });
+    void container.offsetHeight;
+    var anims = [];
+    sections.forEach(function (sec, i) {
+      if (Math.abs(fromH[i] - toH[i]) < 0.5) return;
+      // fill: 'forwards' 让动画结束后停在目标高度，直到收尾清行内样式，避免中途回弹闪一下
+      var a = sec.animate([
+        { height: fromH[i] + 'px' },
+        { height: toH[i] + 'px' }
+      ], { duration: 260, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
+      anims.push(a);
+    });
+    var finish = function () {
+      if (applySectionCollapsedAnimated._finish === finish) applySectionCollapsedAnimated._finish = null;
+      if (version === applySectionCollapsedAnimated.version) {
+        var w = $(kind + 'Wrap');
+        var s = w && w.closest ? w.closest('.side-section') : null;
+        if (w) w.classList.toggle('collapsed', !!collapsed);
+        if (s) s.classList.toggle('collapsed', !!collapsed);
+      }
+      // 先应用最终样式，再取消 forwards 动画并清行内高度，全部在同一帧内完成，避免闪屏
+      anims.forEach(function (a) { try { a.cancel(); } catch (e) { } });
+      sections.forEach(function (sec) {
+        sec.style.transition = '';
+        sec.style.flex = '';
+        sec.style.height = '';
+        sec.style.overflow = '';
+      });
+      wraps.forEach(function (w) { w.style.transition = ''; });
+    };
+    applySectionCollapsedAnimated._finish = finish;
+    clearTimeout(applySectionCollapsedAnimated._timer);
+    applySectionCollapsedAnimated._timer = setTimeout(finish, 265);
+  }
   function initFolds() {
     $('dateToggleBtn').addEventListener('click', function () {
-      setSectionCollapsed('date', !$('dateWrap').classList.contains('collapsed'));
+      applySectionCollapsedAnimated('date', !$('dateWrap').classList.contains('collapsed'));
     });
     $('stickyToggleBtn').addEventListener('click', function () {
-      setSectionCollapsed('sticky', !$('stickyWrap').classList.contains('collapsed'));
+      applySectionCollapsedAnimated('sticky', !$('stickyWrap').classList.contains('collapsed'));
     });
     if ($('todoToggleBtn')) $('todoToggleBtn').addEventListener('click', function () {
-      setSectionCollapsed('todo', !$('todoWrap').classList.contains('collapsed'));
+      applySectionCollapsedAnimated('todo', !$('todoWrap').classList.contains('collapsed'));
     });
   }
 

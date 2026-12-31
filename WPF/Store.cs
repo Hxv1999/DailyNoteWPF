@@ -43,6 +43,10 @@ namespace DailyNote
             public double window_width { get; set; } = 520;
             public double window_height { get; set; } = 600;
             public bool window_maximized { get; set; }
+            // 左侧导航栏宽度（可拖动调整并记忆）
+            public double nav_width { get; set; } = 186;
+            // 左侧导航分区顺序（速记笔记 / 便签 / 待办，可拖动调整并记忆）
+            public string nav_section_order { get; set; } = "date,sticky,todo";
             // 窗口是否置顶（记忆用户上次选择，取消置顶后重启不再恢复置顶）
             public bool window_pinned { get; set; } = true;
             // 多套自定义编号规则 + 当前启用的索引
@@ -60,6 +64,31 @@ namespace DailyNote
             {
                 if (v <= 0) return 5;
                 return Math.Max(1, Math.Min(1440, v));
+            }
+
+            /// <summary>规范化左侧导航栏宽度：非法值回退 186，最小 160，最大 460（窗口内再按编辑区最小宽度收缩）。</summary>
+            public static double NormalizeNavWidth(double v)
+            {
+                if (double.IsNaN(v) || double.IsInfinity(v) || v <= 0) return 186;
+                return Math.Max(160, Math.Min(460, v));
+            }
+
+            /// <summary>规范化侧栏分区顺序：只允许 date/sticky/todo，每项各出现一次，缺失项按默认顺序补全。</summary>
+            public static string NormalizeNavSectionOrder(string value)
+            {
+                string[] valid = { "date", "sticky", "todo" };
+                var list = new List<string>();
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    foreach (string raw in value.Split(','))
+                    {
+                        string k = (raw ?? "").Trim().ToLowerInvariant();
+                        if (Array.IndexOf(valid, k) >= 0 && !list.Contains(k)) list.Add(k);
+                    }
+                }
+                foreach (string k in valid)
+                    if (!list.Contains(k)) list.Add(k);
+                return string.Join(",", list);
             }
 
             /// <summary>取得当前启用的编号规则（越界时回退到第一条）。</summary>
@@ -1017,6 +1046,11 @@ namespace DailyNote
                     if (r.TryGetProperty("window_maximized", out var wx) &&
                         (wx.ValueKind == JsonValueKind.True || wx.ValueKind == JsonValueKind.False))
                         s.window_maximized = wx.GetBoolean();
+                    if (r.TryGetProperty("nav_width", out var nw) && nw.ValueKind == JsonValueKind.Number &&
+                        nw.TryGetDouble(out double nwValue))
+                        s.nav_width = Settings.NormalizeNavWidth(nwValue);
+                    if (r.TryGetProperty("nav_section_order", out var nso) && nso.ValueKind == JsonValueKind.String)
+                        s.nav_section_order = Settings.NormalizeNavSectionOrder(nso.GetString());
                     if (r.TryGetProperty("window_pinned", out var wp) &&
                         (wp.ValueKind == JsonValueKind.True || wp.ValueKind == JsonValueKind.False))
                         s.window_pinned = wp.GetBoolean();

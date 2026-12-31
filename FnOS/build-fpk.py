@@ -254,6 +254,9 @@ def build(fnpack, key=None, cert=None, official_unsigned=False):
         cmd = [fnpack, "build", "--directory", build_dir]
         if key:
             cmd += ["--key", key, "--cert", cert]
+        else:
+            # fnpack 1.3.x 默认可能使用本机已导入的开发者证书签名；未指定凭据时必须显式 --nosign
+            cmd += ["--nosign"]
         # 1.2.x 没有 --nosign 参数，默认就是未签名打包；1.3.x 如需未签名才需要额外的 --nosign
         # （这里仅在显式提供签名凭据时追加签名参数，兼容 1.2.x 官方 fnpack）
         # fnpack 产物生成在打包目录下的 <appname>.fpk；先删旧产物，避免失败时误用旧包
