@@ -749,12 +749,10 @@
                                 <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1.2"
                                         CornerRadius="9" Padding="14,13" Margin="0,0,0,14">
                                                                         <StackPanel>
-                                        <TextBlock Text="v1.0.14 本次更新" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
-                                        <TextBlock Text="· 左侧导航栏升级：支持拖动调整宽度、按住分组标题上下拖动调整顺序并持久化保存" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 速记笔记 / 便签笔记 / 待办事项三个分组始终全部可见，展开的分区均分剩余高度（全部展开各占 1/3，收起一个其余两个平分，收起两个剩余一个占满）" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 分组拖动换位加入跟随指针与平滑让位动画，展开/收起加入高度动画并修复全收起后再展开的卡顿" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 弱化侧栏分组分隔线与设置界面的水平分隔线，界面更清爽" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                        <TextBlock Text="· 分组标题统一为四字「速记笔记 / 便签笔记 / 待办事项」" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="v1.0.14 近期更新 · 祝大家元旦快乐！" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentText}"/>
+                                        <TextBlock Text="· 双端左侧导航栏支持拖动调宽、分组换位与展开/收起动画，三个分组始终显示" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 飞牛手机端安卓软键盘优化：隐藏底栏、紧凑编辑，编辑区更宽敞、呼出更流畅" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="· 修复折叠动画闪屏，弱化分隔线与设置界面线条；延续共享同步文件夹安全加固" FontSize="10.5" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                     </StackPanel>
                                 </Border>
 
